@@ -57,6 +57,8 @@ services:
       - NODE_ENV=production
       - RUN_LOCAL=true
       - ISM_DISCO_CIFRADO=${ISM_DISCO_CIFRADO:-0}
+      # Superadmins do TST/HML (o código não tem e-mail fixo). Produção define no secret.
+      - ADMIN_EMAILS=${ADMIN_EMAILS:-admin@ism.finance,ismteste@gmail.com,vinicosta37@gmail.com}
     env_file:
       - .env # Carrega os demais segredos como SMTP e JWT_SECRET
     networks:
