@@ -2,10 +2,11 @@ import {pool} from "./src/index";
 
 async function grantAdmin() {
     const args = process.argv.slice(2);
-    const emails =
-        args.length > 0
-            ? args
-            : ["admin@ism.finance", "vinicosta37@gmail.com", "ismteste@gmail.com"];
+    if (args.length === 0) {
+        console.error("Uso: tsx grant_admin.ts <email> [email...]");
+        process.exit(1);
+    }
+    const emails = args;
 
     const permissoesBackend = [
         "admin:usuarios:listar", "admin:usuarios:criar", "admin:usuarios:editar", "admin:usuarios:deletar",

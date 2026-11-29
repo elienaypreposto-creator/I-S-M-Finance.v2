@@ -27,11 +27,12 @@ import {PERMISSOES_ADMIN} from "./permissoes-catalog";
 
 export {PERMISSOES_ADMIN} from "./permissoes-catalog";
 
-export const SYSTEM_ADMIN_EMAILS = [
-    "admin@ism.finance",
-    "ismteste@gmail.com",
-    "vinicosta37@gmail.com",
-] as const;
+/**
+ * Nenhum e-mail fixo no código: a mesma imagem vai para TST, HML e produção, e uma conta
+ * cadastrada com um desses e-mails em produção viraria superadmin na subida seguinte.
+ * Os admins de cada ambiente vêm só de ADMIN_EMAIL / ADMIN_EMAILS (TST/HML: docker-compose.yml).
+ */
+export const SYSTEM_ADMIN_EMAILS: readonly string[] = [];
 
 function parseEmailList(raw: string | undefined): string[] {
     if (!raw?.trim()) return [];
@@ -41,7 +42,7 @@ function parseEmailList(raw: string | undefined): string[] {
         .filter(Boolean);
 }
 
-/** Resolve e-mails alvo do seed/boot: lista estática + ADMIN_EMAIL + ADMIN_EMAILS (env). */
+/** Resolve e-mails alvo do seed/boot: ADMIN_EMAIL + ADMIN_EMAILS (env). */
 export function resolveSystemAdminEmails(): string[] {
     const fromEnv = [
         ...parseEmailList(process.env.ADMIN_EMAIL),
