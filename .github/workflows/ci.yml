@@ -43,7 +43,8 @@ jobs:
     timeout-minutes: 5
     services:
       postgres:
-        image: postgres:16-alpine
+        # Versão da produção (padrão da Meilock). O 16 do TST/HML roda no job banco-pg16.
+        image: postgres:12.2-alpine
         env:
           POSTGRES_USER: ism_user
           POSTGRES_PASSWORD: ci_bootstrap_pw
@@ -51,7 +52,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ism_user -d ismfinance"
+          --health-cmd "pg_isready -h 127.0.0.1 -U ism_user -d ismfinance"
           --health-interval 2s
           --health-timeout 3s
           --health-retries 20
@@ -83,7 +84,8 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine
+        # Versão da produção (padrão da Meilock). O 16 do TST/HML roda no job banco-pg16.
+        image: postgres:12.2-alpine
         env:
           POSTGRES_USER: ism_user
           POSTGRES_PASSWORD: ci_bootstrap
@@ -91,7 +93,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ism_user -d ismfinance"
+          --health-cmd "pg_isready -h 127.0.0.1 -U ism_user -d ismfinance"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -108,3 +110,35 @@ jobs:
         run: node scripts/test-all.mjs --sem-unitarios --sem-isolamento
         env:
           TEST_PG_URL: postgresql://ism_user:ci_bootstrap@127.0.0.1:5432/ismfinance
+
+  banco-pg16:
+    name: Banco, isolamento e e2e (PostgreSQL 16, TST/HML)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ism_user
+          POSTGRES_PASSWORD: ci_bootstrap
+          POSTGRES_DB: ismfinance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ism_user -d ismfinance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrations (2x), drift, RLS, isolamento, seed, build da API e e2e
+        run: node scripts/test-all.mjs --sem-unitarios
+        env:
+          TEST_PG_URL: postgresql://ism_user:ci_bootstrap@127.0.0.1:5432/ismfinance
+          TEST_PG_ROTULO: PG 16

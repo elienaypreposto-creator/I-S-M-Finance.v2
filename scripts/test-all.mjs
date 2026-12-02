@@ -6,8 +6,9 @@
  *   2. banco: migrations (2x), drift do schema, RLS, isolamento entre empresas, seed de teste
  *   3. API compilada + e2e do fluxo conciliação → lançamentos
  *
- * Banco: usa TEST_PG_URL (superusuário) se definido; senão sobe um
- * Postgres 16 descartável em Docker e remove ao final.
+ * Banco: usa TEST_PG_URL (superusuário) se definido, com TEST_PG_ROTULO opcional no nome das
+ * etapas. Senão sobe um Postgres descartável em Docker para cada versão de TEST_PG_IMAGES
+ * (padrão: 12.2, a da produção, e 16, a do TST/HML) e repete as etapas de banco em cada uma.
  *
  * Uso: pnpm test:all [--sem-unitarios] [--sem-banco] [--sem-isolamento]
  */
@@ -21,8 +22,14 @@ const args = new Set(process.argv.slice(2));
 const PNPM = process.env.PNPM_CMD ?? "pnpm";
 const CONTAINER = "ism-test-pg";
 const PORTA_API = Number(process.env.TEST_API_PORT ?? 5099);
+/** Produção roda PostgreSQL 12.2 (padrão da Meilock); TST/HML, 16. Uma migration só de versão nova quebraria a produção. */
+const IMAGENS_PG = (process.env.TEST_PG_IMAGES ?? "postgres:12.2-alpine,postgres:16-alpine")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 const resultados = [];
+let apiCompilada = false;
 const segredo = () => randomBytes(16).toString("hex");
 
 /** Roda um comando; com `capturar`, devolve a saída (ou null em erro) em vez de boolean. */
@@ -73,22 +80,111 @@ async function esperar(url, tentativas = 60) {
     return false;
 }
 
-function subirPostgresDocker() {
+function rotuloImagem(imagem) {
+    const m = imagem.match(/postgres:(\d+(?:\.\d+)?)/);
+    return m ? `PG ${m[1]}` : imagem;
+}
+
+function subirPostgresDocker(imagem) {
     const senha = segredo();
     spawnSync(`docker rm -f ${CONTAINER}`, {shell: true, stdio: "ignore"});
     const porta = Number(process.env.TEST_PG_PORT ?? 55434);
     const r = spawnSync(
         `docker run -d --name ${CONTAINER} -e POSTGRES_USER=ism_user -e POSTGRES_PASSWORD=${senha} ` +
-            `-e POSTGRES_DB=ismfinance -p 127.0.0.1:${porta}:5432 postgres:16-alpine`,
+            `-e POSTGRES_DB=ismfinance -p 127.0.0.1:${porta}:5432 ${imagem}`,
         {shell: true, stdio: "inherit"},
     );
-    if (r.status !== 0) throw new Error("Não foi possível subir o Postgres de teste (Docker está rodando?).");
+    if (r.status !== 0) throw new Error(`Não foi possível subir o Postgres de teste ${imagem} (Docker está rodando?).`);
+    // Pela rede: o servidor temporário da inicialização só escuta no socket local.
     for (let i = 0; i < 60; i++) {
-        const p = spawnSync(`docker exec ${CONTAINER} pg_isready -U ism_user -d ismfinance`, {shell: true, stdio: "ignore"});
+        const p = spawnSync(`docker exec ${CONTAINER} pg_isready -h 127.0.0.1 -U ism_user -d ismfinance`, {shell: true, stdio: "ignore"});
         if (p.status === 0) break;
         spawnSync(process.platform === "win32" ? "timeout /t 1 >NUL" : "sleep 1", {shell: true});
     }
     return `postgresql://ism_user:${senha}@127.0.0.1:${porta}/ismfinance`;
+}
+
+function encerrar(processo) {
+    if (processo.exitCode !== null || processo.signalCode !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+        processo.once("exit", resolve);
+        processo.kill();
+    });
+}
+
+/** Etapas de banco (migrations, drift, RLS, isolamento, seed) e e2e num Postgres já no ar. */
+async function testarBanco(migrateUrl, rotulo) {
+    const nome = (n) => (rotulo ? `${n} [${rotulo}]` : n);
+    const senhas = {app: segredo(), admin: segredo(), owner: segredo()};
+    const envBanco = {
+        DATABASE_MIGRATE_URL: migrateUrl,
+        DATABASE_URL: comUsuario(migrateUrl, "ism_app", senhas.app),
+        DATABASE_ADMIN_URL: comUsuario(migrateUrl, "ism_admin", senhas.admin),
+        DATABASE_OWNER_URL: comUsuario(migrateUrl, "ism_owner", senhas.owner),
+        ISM_APP_PASSWORD: senhas.app,
+        ISM_ADMIN_PASSWORD: senhas.admin,
+        ISM_OWNER_PASSWORD: senhas.owner,
+    };
+    const envE2e = {E2E_EMAIL: "e2e@teste.local", E2E_SENHA: `E2e_${segredo()}`};
+
+    const migrou =
+        etapa(nome("Migrations em banco vazio"), `${PNPM} --filter @workspace/db run db:migrate`, envBanco) &&
+        etapa(nome("Migrations de novo (idempotência)"), `${PNPM} --filter @workspace/db run db:migrate`, envBanco);
+    if (migrou) {
+        etapa(nome("Drift do schema"), `${PNPM} --filter @workspace/db run schema:drift`, envBanco);
+        etapa(nome("RLS (smoke)"), `${PNPM} --filter @workspace/db run rls:smoke`, envBanco);
+        if (!args.has("--sem-isolamento")) {
+            etapa(nome("Isolamento entre empresas"), `${PNPM} --filter @workspace/api-server run test:isolation`, {
+                ...envBanco,
+                JWT_SECRET: segredo() + segredo(),
+                JWT_ENCRYPT_SECRET: segredo() + segredo(),
+            });
+        }
+    }
+    const saidaSeed = migrou
+        ? etapa(nome("Seed de teste"), `${PNPM} --filter @workspace/db run seed:teste`, {...envBanco, ...envE2e}, {capturar: true})
+        : null;
+    const semeou = saidaSeed != null;
+    const empresasSeed = lerVariaveis(saidaSeed);
+    // O build não depende do banco: compila uma vez só.
+    if (semeou && !apiCompilada) apiCompilada = etapa("Build da API", `${PNPM} --filter @workspace/api-server run build`);
+    if (!semeou || !apiCompilada) return;
+
+    const api = spawn(process.execPath, ["artifacts/api-server/dist/index.cjs"], {
+        cwd: RAIZ,
+        env: {
+            ...process.env,
+            ...envBanco,
+            PORT: String(PORTA_API),
+            NODE_ENV: "production",
+            RUN_LOCAL: "true",
+            JWT_SECRET: segredo() + segredo(),
+            JWT_ENCRYPT_SECRET: segredo() + segredo(),
+            // Banco descartável de teste: não há volume LUKS a exigir no boot.
+            ISM_DISCO_CIFRADO: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+    });
+    let logApi = "";
+    api.stdout.on("data", (d) => (logApi += d));
+    api.stderr.on("data", (d) => (logApi += d));
+    try {
+        const subiu = await esperar(`http://127.0.0.1:${PORTA_API}/api/healthz`);
+        if (!subiu) {
+            resultados.push({nome: nome("API de teste no ar"), ok: false, s: "-"});
+            console.error(logApi);
+        } else {
+            const ok = etapa(nome("E2E conciliação → lançamentos"), "node --test artifacts/api-server/test/e2e/fluxo-conciliacao.mjs", {
+                ...envE2e,
+                E2E_BASE_URL: `http://127.0.0.1:${PORTA_API}/api`,
+                E2E_EMPRESA_ID: empresasSeed.E2E_EMPRESA_ID,
+                E2E_EMPRESA_B_ID: empresasSeed.E2E_EMPRESA_B_ID,
+            });
+            if (!ok) console.error(logApi.split("\n").slice(-60).join("\n"));
+        }
+    } finally {
+        await encerrar(api);
+    }
 }
 
 async function main() {
@@ -99,81 +195,17 @@ async function main() {
     }
 
     if (!args.has("--sem-banco")) {
-        const dockerProprio = !process.env.TEST_PG_URL;
-        const migrateUrl = process.env.TEST_PG_URL ?? subirPostgresDocker();
-        const senhas = {app: segredo(), admin: segredo(), owner: segredo()};
-        const envBanco = {
-            DATABASE_MIGRATE_URL: migrateUrl,
-            DATABASE_URL: comUsuario(migrateUrl, "ism_app", senhas.app),
-            DATABASE_ADMIN_URL: comUsuario(migrateUrl, "ism_admin", senhas.admin),
-            DATABASE_OWNER_URL: comUsuario(migrateUrl, "ism_owner", senhas.owner),
-            ISM_APP_PASSWORD: senhas.app,
-            ISM_ADMIN_PASSWORD: senhas.admin,
-            ISM_OWNER_PASSWORD: senhas.owner,
-        };
-        const envE2e = {E2E_EMAIL: "e2e@teste.local", E2E_SENHA: `E2e_${segredo()}`};
-
-        try {
-            const migrou =
-                etapa("Migrations em banco vazio", `${PNPM} --filter @workspace/db run db:migrate`, envBanco) &&
-                etapa("Migrations de novo (idempotência)", `${PNPM} --filter @workspace/db run db:migrate`, envBanco);
-            if (migrou) {
-                etapa("Drift do schema", `${PNPM} --filter @workspace/db run schema:drift`, envBanco);
-                etapa("RLS (smoke)", `${PNPM} --filter @workspace/db run rls:smoke`, envBanco);
-                if (!args.has("--sem-isolamento")) {
-                    etapa("Isolamento entre empresas", `${PNPM} --filter @workspace/api-server run test:isolation`, {
-                        ...envBanco,
-                        JWT_SECRET: segredo() + segredo(),
-                        JWT_ENCRYPT_SECRET: segredo() + segredo(),
-                    });
-                }
-            }
-            const saidaSeed = migrou
-                ? etapa("Seed de teste", `${PNPM} --filter @workspace/db run seed:teste`, {...envBanco, ...envE2e}, {capturar: true})
-                : null;
-            const semeou = saidaSeed != null;
-            const empresasSeed = lerVariaveis(saidaSeed);
-            const compilou = semeou && etapa("Build da API", `${PNPM} --filter @workspace/api-server run build`);
-
-            if (compilou) {
-                const api = spawn(process.execPath, ["artifacts/api-server/dist/index.cjs"], {
-                    cwd: RAIZ,
-                    env: {
-                        ...process.env,
-                        ...envBanco,
-                        PORT: String(PORTA_API),
-                        NODE_ENV: "production",
-                        RUN_LOCAL: "true",
-                        JWT_SECRET: segredo() + segredo(),
-                        JWT_ENCRYPT_SECRET: segredo() + segredo(),
-                        // Banco descartável de teste: não há volume LUKS a exigir no boot.
-                        ISM_DISCO_CIFRADO: "1",
-                    },
-                    stdio: ["ignore", "pipe", "pipe"],
-                });
-                let logApi = "";
-                api.stdout.on("data", (d) => (logApi += d));
-                api.stderr.on("data", (d) => (logApi += d));
+        if (process.env.TEST_PG_URL) {
+            await testarBanco(process.env.TEST_PG_URL, process.env.TEST_PG_ROTULO ?? "");
+        } else {
+            for (const imagem of IMAGENS_PG) {
+                const url = subirPostgresDocker(imagem);
                 try {
-                    const subiu = await esperar(`http://127.0.0.1:${PORTA_API}/api/healthz`);
-                    if (!subiu) {
-                        resultados.push({nome: "API de teste no ar", ok: false, s: "-"});
-                        console.error(logApi);
-                    } else {
-                        const ok = etapa("E2E conciliação → lançamentos", "node --test artifacts/api-server/test/e2e/fluxo-conciliacao.mjs", {
-                            ...envE2e,
-                            E2E_BASE_URL: `http://127.0.0.1:${PORTA_API}/api`,
-                            E2E_EMPRESA_ID: empresasSeed.E2E_EMPRESA_ID,
-                            E2E_EMPRESA_B_ID: empresasSeed.E2E_EMPRESA_B_ID,
-                        });
-                        if (!ok) console.error(logApi.split("\n").slice(-60).join("\n"));
-                    }
+                    await testarBanco(url, IMAGENS_PG.length > 1 ? rotuloImagem(imagem) : "");
                 } finally {
-                    api.kill();
+                    spawnSync(`docker rm -f ${CONTAINER}`, {shell: true, stdio: "ignore"});
                 }
             }
-        } finally {
-            if (dockerProprio) spawnSync(`docker rm -f ${CONTAINER}`, {shell: true, stdio: "ignore"});
         }
     }
 
