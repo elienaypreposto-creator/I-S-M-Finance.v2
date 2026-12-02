@@ -34,8 +34,11 @@ RUN cd artifacts/ism-financeiro && pnpm run build
 # --- Stage 2: Nginx ---
 FROM nginx:alpine
 
-# Copia configuração customizada do Nginx
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Configuração do Nginx como template: na subida, o nginx troca ${API_UPSTREAM} pelo
+# endereço da API (host:porta). Produção: container fin-api. TST/HML: api:5000 (docker-compose).
+ENV API_UPSTREAM=fin-api:5000
+ENV NGINX_ENVSUBST_FILTER=API_UPSTREAM
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 
 # Copia os arquivos compilados do builder
 COPY --from=builder /app/artifacts/ism-financeiro/dist /usr/share/nginx/html

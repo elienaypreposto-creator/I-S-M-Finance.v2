@@ -72,6 +72,8 @@ services:
     restart: always
     depends_on:
       - api
+    environment:
+      - API_UPSTREAM=api:5000 # nome do serviço da API neste compose
     ports:
       - "${WEB_PORT:-85}:80" # O proxy reverso da VM acessa via 10.0.0.24:WEB_PORT
     networks:
