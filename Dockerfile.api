@@ -19,5 +19,9 @@ RUN pnpm install --filter "@workspace/api-server..." --filter "@workspace/db"
 # Fazer o build do backend
 RUN cd artifacts/api-server && pnpm run build
 
+# Porta da API (a API lê PORT; o nginx do web chega aqui pelo API_UPSTREAM).
+ENV PORT=5000
+EXPOSE 5000
+
 # Migrations são um step de deploy (db:migrate), não mais drizzle-kit push no boot.
 CMD ["node", "artifacts/api-server/dist/index.cjs"]

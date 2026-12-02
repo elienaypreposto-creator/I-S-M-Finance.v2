@@ -344,6 +344,9 @@ spec:
       containers:
         - name: web
           image: registry.gitlab.com/meilock/finance-ism/web:1.0.0
+          env:
+            - name: API_UPSTREAM
+              value: "api:5000" # Service "api" deste manifesto
           ports:
             - containerPort: 80
           readinessProbe:
