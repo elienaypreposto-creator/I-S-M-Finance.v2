@@ -23,5 +23,11 @@ RUN cd artifacts/api-server && pnpm run build
 ENV PORT=5000
 EXPOSE 5000
 
+# DATABASE_URL e REDIS_URL montados a partir das senhas quando o ambiente não os define
+# (produção: ver deploy/api-env.sh). O sed tira CRLF de checkout no Windows.
+COPY deploy/api-env.sh /usr/local/bin/api-env.sh
+RUN sed -i 's/\r$//' /usr/local/bin/api-env.sh && chmod +x /usr/local/bin/api-env.sh
+ENTRYPOINT ["/usr/local/bin/api-env.sh"]
+
 # Migrations são um step de deploy (db:migrate), não mais drizzle-kit push no boot.
 CMD ["node", "artifacts/api-server/dist/index.cjs"]
