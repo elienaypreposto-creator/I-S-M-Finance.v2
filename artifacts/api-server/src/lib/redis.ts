@@ -20,10 +20,18 @@ export function alertRedis(
 
     ultimoAlerta = agora;
 
+    // Só nome e mensagem: o erro do ioredis traz o comando (HELLO/AUTH) com a senha em texto.
     console.error(
         `[ALERT][REDIS] ${contexto} - operando em fail-open.`,
-        err ?? "",
+        resumoErro(err),
     );
+}
+
+export function resumoErro(err: unknown): string {
+    if (err instanceof Error) {
+        return `${err.name}: ${err.message}`;
+    }
+    return err == null ? "" : String(err).slice(0, 200);
 }
 
 /**
@@ -161,7 +169,7 @@ export async function closeRedis(): Promise<void> {
     } catch (err) {
         console.warn(
             "[REDIS] erro ao fechar conexão:",
-            err,
+            resumoErro(err),
         );
     } finally {
         client = null;

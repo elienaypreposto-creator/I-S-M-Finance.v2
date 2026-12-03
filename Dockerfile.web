@@ -39,6 +39,9 @@ FROM nginx:alpine
 ENV API_UPSTREAM=fin-api:5000
 ENV NGINX_ENVSUBST_FILTER=API_UPSTREAM
 COPY nginx.conf /etc/nginx/templates/default.conf.template
+# Aceita API_UPSTREAM com http:// ou sem porta (vira host:porta). O sed tira CRLF de checkout no Windows.
+COPY deploy/web-api-upstream.envsh /docker-entrypoint.d/05-api-upstream.envsh
+RUN sed -i 's/\r$//' /docker-entrypoint.d/05-api-upstream.envsh && chmod +x /docker-entrypoint.d/05-api-upstream.envsh
 
 # Copia os arquivos compilados do builder
 COPY --from=builder /app/artifacts/ism-financeiro/dist /usr/share/nginx/html
