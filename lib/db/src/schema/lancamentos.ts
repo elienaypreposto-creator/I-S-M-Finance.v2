@@ -75,6 +75,8 @@ export const lancamentosTable = pgTable("lancamentos", {
     lancamento_origem_id: integer("lancamento_origem_id"),
     // Transferência espelhada
     transferencia_grupo_id: text("transferencia_grupo_id"),
+    // Recorrência: ocorrências geradas juntas na criação (parcela_atual/total_parcelas).
+    recorrencia_id: text("recorrencia_id"),
     criado_por: integer("criado_por").references(() => usuariosTable.id),
     created_at: timestamp("created_at").defaultNow().notNull(),
     updated_at: timestamp("updated_at").defaultNow().notNull(),
@@ -110,6 +112,8 @@ export const lancamentosTable = pgTable("lancamentos", {
     // Residual -> título de origem: subconsulta por linha do pago_parcial
     // (em-aberto.ts) e busca de residuais no desfazer/excluir extrato.
     index("lancamentos_lancamento_origem_id_idx").on(table.lancamento_origem_id),
+    // Ocorrências da mesma recorrência.
+    index("lancamentos_recorrencia_id_idx").on(table.recorrencia_id),
 ]);
 
 export const insertLancamentoSchema = createInsertSchema(lancamentosTable).omit({

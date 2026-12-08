@@ -281,6 +281,13 @@
       "when": 1790169000000,
       "tag": "0039_plano_contas_custo_vira_despesa",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1790169100000,
+      "tag": "0040_lancamentos_recorrencia",
+      "breakpoints": true
     }
   ]
 }

@@ -55,6 +55,10 @@ type Lancamento = {
     plano_conta_id: number | null;
     plano_conta_nome: string | null;
     riscos?: string[];
+    /** Parcela (1/N): N > 1 em recorrências e parcelamentos. */
+    parcela_atual?: number | null;
+    total_parcelas?: number | null;
+    recorrencia_id?: string | null;
 };
 
 type LancamentosListResult = { items: Lancamento[]; total: number };
@@ -630,10 +634,22 @@ export default function Lancamentos() {
                                         {l.parceiro_nome || <span className="text-white/30 italic">-</span>}
                                     </td>
 
-                                    {/* Descrição */}
-                                    <td className="px-3 py-2.5 text-white/60 max-w-[200px] truncate"
+                                    {/* Descrição (+ parcela 1/N de recorrência/parcelamento) */}
+                                    <td className="px-3 py-2.5 text-white/60 max-w-[200px]"
                                         title={prefixoDescricaoLista(l.tipo_documento, l.numero_documento, l.descricao)}>
-                                        {prefixoDescricaoLista(l.tipo_documento, l.numero_documento, l.descricao)}
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="truncate">
+                                                {prefixoDescricaoLista(l.tipo_documento, l.numero_documento, l.descricao)}
+                                            </span>
+                                            {(l.total_parcelas ?? 1) > 1 && (
+                                                <span
+                                                    title={l.recorrencia_id ? "Lançamento recorrente" : "Parcela"}
+                                                    aria-label={`Parcela ${l.parcela_atual} de ${l.total_parcelas}`}
+                                                    className="shrink-0 text-[10px] font-semibold tabular-nums rounded px-1.5 py-0.5 bg-primary/10 border border-primary/30 text-primary">
+                                                    {l.parcela_atual}/{l.total_parcelas}
+                                                </span>
+                                            )}
+                                        </div>
                                     </td>
 
                                     {/* Categoria */}
