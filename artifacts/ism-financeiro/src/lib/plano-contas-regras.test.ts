@@ -6,7 +6,7 @@ import {
     categoriaExistente,
     grupoDreCompativel,
     GRUPOS_DRE_POR_TIPO,
-    moverCategoria,
+    reordenarCategorias,
     TIPOS_PLANO,
     ordenarPlanoContas,
 } from "./plano-contas-regras.ts";
@@ -78,6 +78,13 @@ describe("plano de contas — ordem manual das categorias", () => {
         assert.deepEqual(grupos[0].itens.map((c) => c.subcategoria), ["13º", "Férias", "Salários"]);
     });
 
+    it("subcategorias em ordem crescente A→Z do português (acento e caixa não mudam a posição)", () => {
+        const subs = ["zebra", "Ônibus", "ar", "Água", "escola"].map((s, i) => ({
+            id: i + 1, tipo: "despesa", categoria: "Diversos", subcategoria: s, ordem_categoria: 1,
+        }));
+        assert.deepEqual(agruparPorCategoria(subs)[0].itens.map((c) => c.subcategoria), ["Água", "ar", "escola", "Ônibus", "zebra"]);
+    });
+
     it("lista geral: receitas antes das despesas, depois a ordem manual", () => {
         assert.deepEqual(ordenarPlanoContas(contas).map((c) => c.id), [5, 4, 3, 2, 6, 1]);
     });
@@ -90,10 +97,15 @@ describe("plano de contas — ordem manual das categorias", () => {
         assert.deepEqual(agruparPorCategoria(semOrdem).map((g) => g.categoria), ["Água", "Saúde"]);
     });
 
-    it("mover troca com a vizinha e não passa das pontas", () => {
-        assert.deepEqual(moverCategoria(["A", "B", "C"], 1, -1), ["B", "A", "C"]);
-        assert.deepEqual(moverCategoria(["A", "B", "C"], 1, 1), ["A", "C", "B"]);
-        assert.equal(moverCategoria(["A", "B", "C"], 0, -1), null);
-        assert.equal(moverCategoria(["A", "B", "C"], 2, 1), null);
+    it("arrastar leva a categoria para a posição de destino e as do meio andam uma casa", () => {
+        assert.deepEqual(reordenarCategorias(["A", "B", "C", "D"], 0, 2), ["B", "C", "A", "D"]);
+        assert.deepEqual(reordenarCategorias(["A", "B", "C", "D"], 3, 0), ["D", "A", "B", "C"]);
+        assert.deepEqual(reordenarCategorias(["A", "B", "C"], 1, 2), ["A", "C", "B"]);
+    });
+
+    it("arrastar para o mesmo lugar ou para fora da lista não muda nada", () => {
+        assert.equal(reordenarCategorias(["A", "B", "C"], 1, 1), null);
+        assert.equal(reordenarCategorias(["A", "B", "C"], -1, 0), null);
+        assert.equal(reordenarCategorias(["A", "B", "C"], 0, 3), null);
     });
 });

@@ -1,10 +1,28 @@
 import {tenantQueryKey} from "@/lib/tenant-query";
-import {useState, useMemo} from "react";
+import {useState, useMemo, type ReactNode} from "react";
+import {createPortal} from "react-dom";
+import {
+    DndContext,
+    DragOverlay,
+    KeyboardSensor,
+    PointerSensor,
+    TouchSensor,
+    closestCenter,
+    useSensor,
+    useSensors,
+    type Announcements,
+    type DragEndEvent,
+    type DragStartEvent,
+    type ScreenReaderInstructions,
+    type UniqueIdentifier,
+} from "@dnd-kit/core";
+import {SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy} from "@dnd-kit/sortable";
+import {CSS} from "@dnd-kit/utilities";
 import {useForm, useWatch, Controller} from "react-hook-form";
 import {zodResolver} from "@hookform/resolvers/zod";
 import {z} from "zod";
 import {PageHeader} from "@/components/shared/page-header";
-import {Plus, Lock, ChevronDown, ChevronUp, ArrowUp, ArrowDown} from "lucide-react";
+import {Plus, Lock, ChevronDown, ChevronUp, GripVertical} from "lucide-react";
 import {limparNome, normalizarNome} from "@/lib/nomes";
 import {
     MAX_SUBCATEGORIA,
@@ -14,7 +32,7 @@ import {
     agruparPorCategoria,
     categoriaExistente,
     grupoDreCompativel,
-    moverCategoria,
+    reordenarCategorias,
     type TipoPlano,
 } from "@/lib/plano-contas-regras";
 import {useAuth} from "@/hooks/use-auth";
@@ -114,6 +132,62 @@ type FormModalProps = {
 };
 
 // Modal simples para formulário de Conta
+// ─── Arrastar categorias (ordem manual) ─────────────────────────────────────
+// Só as categorias se movem, dentro da própria seção (Receitas ou Despesas). As
+// subcategorias ficam em ordem alfabética. Mouse, toque e teclado (dnd-kit).
+
+/** Alça de arraste de uma categoria: ref e props (atributos + listeners) do dnd-kit. */
+type AlcaArraste = {
+    ref: (el: HTMLElement | null) => void;
+    props: Record<string, unknown>;
+    desabilitada: boolean;
+};
+
+function CategoriaOrdenavel({id, desabilitada, children}: {
+    id: string;
+    desabilitada: boolean;
+    children: (alca: AlcaArraste) => ReactNode;
+}) {
+    const {attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging} =
+        useSortable({id, disabled: desabilitada, attributes: {roleDescription: "categoria reordenável"}});
+    return (
+        <div
+            ref={setNodeRef}
+            style={{transform: CSS.Translate.toString(transform), transition}}
+            // O original vira um marcador esmaecido no lugar onde vai cair; quem segue o ponteiro é o DragOverlay.
+            className={cn("space-y-1 rounded-lg", isDragging && "opacity-40 ring-1 ring-dashed ring-primary/50")}
+        >
+            {children({ref: setActivatorNodeRef, props: {...attributes, ...listeners}, desabilitada})}
+        </div>
+    );
+}
+
+/** Textos do leitor de tela do dnd-kit em português, com a posição na lista. */
+function acessibilidadeCategorias(ids: string[], nomes: Map<string, string>): {
+    announcements: Announcements;
+    screenReaderInstructions: ScreenReaderInstructions;
+} {
+    const nome = (id: UniqueIdentifier) => nomes.get(String(id)) ?? "categoria";
+    const posicao = (id: UniqueIdentifier | undefined) => `${ids.indexOf(String(id)) + 1} de ${ids.length}`;
+    return {
+        screenReaderInstructions: {
+            draggable:
+                "Para mudar a ordem da categoria, arraste com o mouse ou o dedo. Pelo teclado: Espaço ou Enter pega, " +
+                "setas para cima e para baixo movem, Espaço ou Enter solta e Esc cancela.",
+        },
+        announcements: {
+            onDragStart: ({active}) => `Categoria ${nome(active.id)} pega, posição ${posicao(active.id)}.`,
+            onDragOver: ({active, over}) =>
+                over ? `Categoria ${nome(active.id)} na posição ${posicao(over.id)}.` : "Fora da lista de categorias.",
+            onDragEnd: ({active, over}) =>
+                over
+                    ? `Categoria ${nome(active.id)} solta na posição ${posicao(over.id)}.`
+                    : "Categoria solta fora da lista; a ordem não mudou.",
+            onDragCancel: ({active}) => `Movimento cancelado; ${nome(active.id)} voltou ao lugar.`,
+        },
+    };
+}
+
 function FormModal({
                        isOpen,
                        onClose,
@@ -448,8 +522,21 @@ export default function PlanoContas() {
         },
     });
 
-    const handleMoverCategoria = (tipo: TipoPlano, categorias: string[], indice: number, delta: -1 | 1) => {
-        const nova = moverCategoria(categorias, indice, delta);
+    // Arrastar: distância mínima no mouse (o clique no nome continua abrindo/fechando),
+    // toque com espera curta (não briga com a rolagem) e teclado nas setas.
+    const sensores = useSensors(
+        useSensor(PointerSensor, {activationConstraint: {distance: 5}}),
+        useSensor(TouchSensor, {activationConstraint: {delay: 200, tolerance: 8}}),
+        useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
+    );
+    const [arrastando, setArrastando] = useState<{ tipo: TipoPlano; id: string } | null>(null);
+
+    const handleSoltarCategoria = (tipo: TipoPlano, categorias: string[], evento: DragEndEvent) => {
+        setArrastando(null);
+        const {active, over} = evento;
+        if (!over) return;
+        const ids = categorias.map((c) => normalizarNome(c));
+        const nova = reordenarCategorias(categorias, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
         if (nova) ordemMutation.mutate({tipo, categorias: nova});
     };
 
@@ -564,9 +651,88 @@ export default function PlanoContas() {
         const tipoAberto = tiposAbertos[tipoDef];
         // Reordenar mexe na sequência completa do tipo: com busca a lista visível é parcial.
         const reordenavel = podeReordenar && !busca;
-        const categoriasDoTipo = reordenavel
-            ? agruparPorCategoria(contas.filter((c) => c.tipo === tipoDef)).map((g) => g.categoria)
-            : [];
+        const categoriasNaOrdem = groupedEntries.map(([categoria]) => categoria);
+        const idsCategorias = categoriasNaOrdem.map((c) => normalizarNome(c));
+        const nomesCategorias = new Map(categoriasNaOrdem.map((c) => [normalizarNome(c), c]));
+        const emArraste = arrastando?.tipo === tipoDef ? groupedEntries.find(([c]) => normalizarNome(c) === arrastando.id) : undefined;
+
+        const renderCategoria = (categoria: string, subcontas: PlanoConta[], alca: AlcaArraste | null) => {
+            const catAberta = isCatAberta(tipoDef, categoria);
+            return (
+                <>
+                    <div
+                        className="flex items-center justify-between pl-2 mb-2 border-l-2 border-white/20 group/cat">
+                        <div className="flex items-center gap-1 min-w-0">
+                            {alca && (
+                                <button
+                                    type="button"
+                                    ref={alca.ref}
+                                    {...alca.props}
+                                    disabled={alca.desabilitada}
+                                    title="Arraste para mudar a ordem"
+                                    aria-label={`Mudar a ordem da categoria ${categoria}`}
+                                    className="p-1 -ml-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 cursor-grab active:cursor-grabbing touch-none transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                                >
+                                    <GripVertical aria-hidden="true" className="w-3.5 h-3.5"/>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => toggleCat(tipoDef, categoria)}
+                                className="flex items-center gap-1.5 text-sm font-bold text-white/80 capitalize hover:text-white transition-colors"
+                                aria-expanded={catAberta}
+                            >
+                                {catAberta
+                                    ? <ChevronUp className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>
+                                    : <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>}
+                                {categoria}
+                            </button>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                                onClick={() => handleAddSubcategoria(categoria, tipoDef)}
+                                title="Adicionar subcategoria"
+                                className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
+                            >
+                                <Plus className="w-3.5 h-3.5"/>
+                            </button>
+                        </div>
+                    </div>
+                    {catAberta && subcontas.map(cat => (
+                        <div key={cat.id}
+                             className="p-3 bg-white/5 rounded-lg border border-white/5 flex justify-between items-center hover:bg-white/10 transition-colors group">
+                            <span className="flex items-center gap-2 min-w-0 pl-4">
+                                {cat.subcategoria?.trim() ? (
+                                    // Nome inteiro (até 100 caracteres): quebra linha em vez de cortar.
+                                    <span
+                                        className="text-sm font-medium text-white capitalize min-w-0 break-words [overflow-wrap:anywhere]"
+                                        title={cat.subcategoria.trim()}>
+                                        {cat.subcategoria.trim()}
+                                    </span>
+                                ) : (
+                                    <span className="text-sm italic text-muted-foreground">
+                                        Sem subcategoria
+                                    </span>
+                                )}
+                                {cat.grupo_dre && ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre] && (
+                                    <span
+                                        className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-muted-foreground"
+                                        title="Linha da DRE">
+                                        DRE: {ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre]}
+                                    </span>
+                                )}
+                            </span>
+                            {/* Com mouse: aparecem no hover/foco. Toque (sem hover): sempre visíveis. */}
+                            <div
+                                className="flex gap-2 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
+                                <BotaoEditar onClick={() => handleEdit(cat)}/>
+                                <BotaoExcluir onClick={() => handleDelete(cat)}/>
+                            </div>
+                        </div>
+                    ))}
+                </>
+            );
+        };
 
         return (
             <div className={`glass-panel rounded-2xl overflow-hidden ${colorConfig.border}`}>
@@ -596,94 +762,49 @@ export default function PlanoContas() {
                             {busca ? 'Nenhum resultado para os filtros aplicados.' : 'Nenhuma categoria cadastrada'}
                         </div>
                     ) : (
-                        groupedEntries.map(([categoria, subcontas], indiceCategoria) => {
-                            const catAberta = isCatAberta(tipoDef, categoria);
-                            const ehPrimeira = indiceCategoria === 0;
-                            const ehUltima = indiceCategoria === groupedEntries.length - 1;
-                            return (
-                            <div key={categoria} className="space-y-1">
-                                <div
-                                    className="flex items-center justify-between pl-2 mb-2 border-l-2 border-white/20 group/cat">
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleCat(tipoDef, categoria)}
-                                        className="flex items-center gap-1.5 text-sm font-bold text-white/80 capitalize hover:text-white transition-colors"
-                                        aria-expanded={catAberta}
+                        reordenavel ? (
+                        <DndContext
+                            sensors={sensores}
+                            collisionDetection={closestCenter}
+                            accessibility={acessibilidadeCategorias(idsCategorias, nomesCategorias)}
+                            onDragStart={(e: DragStartEvent) => setArrastando({tipo: tipoDef, id: String(e.active.id)})}
+                            onDragCancel={() => setArrastando(null)}
+                            onDragEnd={(e) => handleSoltarCategoria(tipoDef, categoriasNaOrdem, e)}
+                        >
+                            <SortableContext items={idsCategorias} strategy={verticalListSortingStrategy}>
+                                {groupedEntries.map(([categoria, subcontas]) => (
+                                    <CategoriaOrdenavel
+                                        key={categoria}
+                                        id={normalizarNome(categoria)}
+                                        desabilitada={ordemMutation.isPending}
                                     >
-                                        {catAberta
-                                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>
-                                            : <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>}
-                                        {categoria}
-                                    </button>
-                                    <div className="flex items-center gap-0.5 shrink-0">
-                                        {reordenavel && (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleMoverCategoria(tipoDef, categoriasDoTipo, indiceCategoria, -1)}
-                                                    disabled={ehPrimeira || ordemMutation.isPending}
-                                                    title="Mover categoria para cima"
-                                                    aria-label={`Mover a categoria ${categoria} para cima`}
-                                                    className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all disabled:opacity-30 disabled:pointer-events-none"
-                                                >
-                                                    <ArrowUp aria-hidden="true" className="w-3.5 h-3.5"/>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleMoverCategoria(tipoDef, categoriasDoTipo, indiceCategoria, 1)}
-                                                    disabled={ehUltima || ordemMutation.isPending}
-                                                    title="Mover categoria para baixo"
-                                                    aria-label={`Mover a categoria ${categoria} para baixo`}
-                                                    className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all disabled:opacity-30 disabled:pointer-events-none"
-                                                >
-                                                    <ArrowDown aria-hidden="true" className="w-3.5 h-3.5"/>
-                                                </button>
-                                            </>
-                                        )}
-                                        <button
-                                            onClick={() => handleAddSubcategoria(categoria, tipoDef)}
-                                            title="Adicionar subcategoria"
-                                            className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
-                                        >
-                                            <Plus className="w-3.5 h-3.5"/>
-                                        </button>
-                                    </div>
-                                </div>
-                                {catAberta && subcontas.map(cat => (
-                                    <div key={cat.id}
-                                         className="p-3 bg-white/5 rounded-lg border border-white/5 flex justify-between items-center hover:bg-white/10 transition-colors group">
-                                        <span className="flex items-center gap-2 min-w-0 pl-4">
-                                            {cat.subcategoria?.trim() ? (
-                                                // Nome inteiro (até 100 caracteres): quebra linha em vez de cortar.
-                                                <span
-                                                    className="text-sm font-medium text-white capitalize min-w-0 break-words [overflow-wrap:anywhere]"
-                                                    title={cat.subcategoria.trim()}>
-                                                    {cat.subcategoria.trim()}
-                                                </span>
-                                            ) : (
-                                                <span className="text-sm italic text-muted-foreground">
-                                                    Sem subcategoria
-                                                </span>
-                                            )}
-                                            {cat.grupo_dre && ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre] && (
-                                                <span
-                                                    className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-muted-foreground"
-                                                    title="Linha da DRE">
-                                                    DRE: {ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre]}
-                                                </span>
-                                            )}
-                                        </span>
-                                        {/* Com mouse: aparecem no hover/foco. Toque (sem hover): sempre visíveis. */}
-                                        <div
-                                            className="flex gap-2 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
-                                            <BotaoEditar onClick={() => handleEdit(cat)}/>
-                                            <BotaoExcluir onClick={() => handleDelete(cat)}/>
-                                        </div>
-                                    </div>
+                                        {(alca) => renderCategoria(categoria, subcontas, alca)}
+                                    </CategoriaOrdenavel>
                                 ))}
+                            </SortableContext>
+                            {/* Prévia que segue o ponteiro; portal para não ser cortada pelo painel. */}
+                            {createPortal(
+                                <DragOverlay dropAnimation={null}>
+                                    {emArraste ? (
+                                        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1a1c23] border border-primary/50 shadow-2xl shadow-black/50 cursor-grabbing">
+                                            <GripVertical aria-hidden="true" className="w-3.5 h-3.5 text-primary"/>
+                                            <span className="text-sm font-bold text-white capitalize">{emArraste[0]}</span>
+                                            <span className="text-xs text-muted-foreground">
+                                                {emArraste[1].length} {emArraste[1].length === 1 ? 'subcategoria' : 'subcategorias'}
+                                            </span>
+                                        </div>
+                                    ) : null}
+                                </DragOverlay>,
+                                document.body,
+                            )}
+                        </DndContext>
+                        ) : (
+                        groupedEntries.map(([categoria, subcontas]) => (
+                            <div key={categoria} className="space-y-1">
+                                {renderCategoria(categoria, subcontas, null)}
                             </div>
-                            );
-                        })
+                        ))
+                        )
                     )}
 
                     <button onClick={() => handleCreate(tipoDef)}

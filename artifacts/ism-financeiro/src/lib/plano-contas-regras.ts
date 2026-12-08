@@ -118,11 +118,14 @@ export function agruparPorCategoria<T extends ContaOrdenavel>(itens: readonly T[
     return [...grupos.values()];
 }
 
-/** Nova sequência de categorias com a da posição `indice` trocada com a vizinha (`delta` = -1 sobe, +1 desce). */
-export function moverCategoria(categorias: readonly string[], indice: number, delta: -1 | 1): string[] | null {
-    const destino = indice + delta;
-    if (indice < 0 || indice >= categorias.length || destino < 0 || destino >= categorias.length) return null;
+/**
+ * Nova sequência de categorias depois de arrastar a da posição `de` para `para`
+ * (as do meio andam uma casa). Null se nada muda ou se a posição não existe.
+ */
+export function reordenarCategorias(categorias: readonly string[], de: number, para: number): string[] | null {
+    if (de === para || de < 0 || para < 0 || de >= categorias.length || para >= categorias.length) return null;
     const nova = [...categorias];
-    [nova[indice], nova[destino]] = [nova[destino], nova[indice]];
+    const [movida] = nova.splice(de, 1);
+    nova.splice(para, 0, movida);
     return nova;
 }

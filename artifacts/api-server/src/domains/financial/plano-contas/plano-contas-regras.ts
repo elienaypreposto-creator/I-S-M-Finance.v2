@@ -131,3 +131,30 @@ export function montarOrdemCategorias(
         grupos: chaves.map((chave, i) => ({ids: idsPorCategoria.get(chave)!, ordem: i + 1})),
     };
 }
+
+// ── Ordem do plano de contas nos relatórios ─────────────────────────────────
+// Toda lista de categorias segue a ordem da tela do Plano de Contas: tipo
+// (receitas, depois despesas), ordem manual da categoria e, no empate, o nome.
+
+const ORDEM_TIPO_PLANO: Record<string, number> = {receita: 0, despesa: 1};
+const collatorPlano = new Intl.Collator("pt-BR", {sensitivity: "base"});
+
+/** Posição de uma categoria no plano. `ordem_categoria` nulo = sem conta do plano (ex.: "Sem Categoria"). */
+export type PosicaoNoPlano = {tipo?: string | null; ordem_categoria?: number | null; nome: string};
+
+/** Compara pela ordem do Plano de Contas; o que não tem conta do plano vai para o fim. */
+export function compararPosicaoNoPlano(a: PosicaoNoPlano, b: PosicaoNoPlano): number {
+    const semA = a.ordem_categoria == null;
+    const semB = b.ordem_categoria == null;
+    if (semA !== semB) return semA ? 1 : -1;
+    return (
+        (ORDEM_TIPO_PLANO[(a.tipo ?? "").toLowerCase()] ?? 2) - (ORDEM_TIPO_PLANO[(b.tipo ?? "").toLowerCase()] ?? 2) ||
+        (a.ordem_categoria ?? 0) - (b.ordem_categoria ?? 0) ||
+        collatorPlano.compare(a.nome, b.nome)
+    );
+}
+
+/** A posição mais à frente das duas (uma categoria com contas em mais de um tipo fica onde aparece primeiro). */
+export function primeiraPosicao(atual: PosicaoNoPlano | undefined, nova: PosicaoNoPlano): PosicaoNoPlano {
+    return !atual || compararPosicaoNoPlano(nova, atual) < 0 ? nova : atual;
+}

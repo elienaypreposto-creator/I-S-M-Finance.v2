@@ -6,6 +6,8 @@ import {
     grupoDreCompativel,
     montarOrdemCategorias,
     ordemCategoriaPara,
+    compararPosicaoNoPlano,
+    primeiraPosicao,
 } from "./plano-contas-regras.js";
 
 describe("plano-contas-regras — coerência tipo × linha da DRE", () => {
@@ -117,5 +119,32 @@ describe("plano-contas-regras — ordem manual das categorias", () => {
         assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal", "pessoal"]).ok, false);
         // Categoria de outro tipo não entra na lista deste tipo.
         assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal", "Serviços"]).ok, false);
+    });
+});
+
+describe("plano-contas-regras — relatórios na ordem do plano", () => {
+    it("receitas antes das despesas, depois a ordem manual; sem plano no fim", () => {
+        const linhas = [
+            {nome: "Sem Categoria", tipo: null, ordem_categoria: null},
+            {nome: "Zeta", tipo: "despesa", ordem_categoria: 1},
+            {nome: "Aluguel", tipo: "despesa", ordem_categoria: 2},
+            {nome: "Vendas", tipo: "receita", ordem_categoria: 3},
+            {nome: "Juros", tipo: "receita", ordem_categoria: 1},
+        ];
+        assert.deepEqual([...linhas].sort(compararPosicaoNoPlano).map((l) => l.nome), ["Juros", "Vendas", "Zeta", "Aluguel", "Sem Categoria"]);
+    });
+
+    it("mesma posição: desempata pelo nome em português", () => {
+        const a = {nome: "Água", tipo: "despesa", ordem_categoria: 1};
+        const b = {nome: "abc", tipo: "despesa", ordem_categoria: 1};
+        assert.ok(compararPosicaoNoPlano(b, a) < 0);
+    });
+
+    it("primeiraPosicao fica com a mais à frente", () => {
+        const despesa = {nome: "34343", tipo: "despesa", ordem_categoria: 1};
+        const receita = {nome: "34343", tipo: "receita", ordem_categoria: 9};
+        assert.equal(primeiraPosicao(undefined, despesa), despesa);
+        assert.equal(primeiraPosicao(despesa, receita), receita);
+        assert.equal(primeiraPosicao(receita, despesa), receita);
     });
 });

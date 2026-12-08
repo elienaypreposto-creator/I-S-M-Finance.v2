@@ -46,13 +46,15 @@ export function filterPlanoContas(
 
 /** Grupos na ordem do Plano de Contas: categorias na ordem manual, subcategorias em ordem alfabética. */
 export function groupPlanoContasPorCategoria(itens: PlanoContaOption[]): { categoria: string; itens: PlanoContaOption[] }[] {
-    const map = new Map<string, PlanoContaOption[]>();
+    // Chave com o tipo: "34343" de receita e de despesa são grupos diferentes, cada um no seu lugar.
+    const map = new Map<string, { categoria: string; itens: PlanoContaOption[] }>();
     for (const item of ordenarPlanoContas(itens)) {
-        const lista = map.get(item.categoria) ?? [];
-        lista.push(item);
-        map.set(item.categoria, lista);
+        const chave = `${(item.tipo ?? "").toLowerCase()}|${item.categoria}`;
+        const grupo = map.get(chave) ?? {categoria: item.categoria, itens: []};
+        grupo.itens.push(item);
+        map.set(chave, grupo);
     }
-    return Array.from(map.entries()).map(([categoria, grupoItens]) => ({categoria, itens: grupoItens}));
+    return Array.from(map.values());
 }
 
 type PlanoContaComboboxProps = {

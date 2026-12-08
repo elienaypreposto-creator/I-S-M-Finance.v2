@@ -47,6 +47,23 @@ describe("resumirMetas", () => {
         ]);
     });
 
+    it("linhas na ordem do Plano de Contas (não alfabética); sem posição no fim", () => {
+        const comOrdem = (i: ItemMetaResumo, ordem: number | null): ItemMetaResumo => ({...i, ordem_categoria: ordem});
+        const r = resumirMetas(
+            [
+                comOrdem(item("Aluguel", "despesa", 1, 100, 0), 3),
+                comOrdem(item("Pessoal", "despesa", 1, 100, 0), 1),
+                comOrdem(item("Viagens", "despesa", 1, 100, 0), 2),
+                comOrdem(item("Avulsa", "despesa", 1, 100, 0), null),
+                comOrdem(item("Vendas", "receita", 1, 100, 0), 2),
+                comOrdem(item("Juros", "receita", 1, 100, 0), 1),
+            ],
+            periodosDaVisao("ano"),
+        );
+        assert.deepEqual(r.receitas.linhas.map((l) => l.categoria), ["Juros", "Vendas"]);
+        assert.deepEqual(r.despesas.linhas.map((l) => l.categoria), ["Pessoal", "Viagens", "Aluguel", "Avulsa"]);
+    });
+
     it("sem custo: \"custo\" e despesa com a mesma categoria viram uma linha só de despesa", () => {
         const r = resumirMetas(
             [item("Insumos", "custo", 1, 100, 40), item("Insumos", "despesa", 1, 50, 60)],

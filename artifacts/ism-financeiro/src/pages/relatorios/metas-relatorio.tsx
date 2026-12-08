@@ -71,6 +71,8 @@ type MetaItem = {
     subcategoria?: string | null;
     /** Tipo da conta do plano: receita ou despesa. */
     tipo?: TipoCategoria | null;
+    /** Posição da categoria no Plano de Contas: as linhas seguem a mesma ordem. */
+    ordem_categoria?: number | null;
     mes: number;
     valor_projetado: number;
     valor_realizado: number;

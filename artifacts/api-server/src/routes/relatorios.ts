@@ -33,6 +33,7 @@ import {
     type VinculoExtrato,
 } from "../utils/extrato-conta";
 import {AppError} from "../utils/app-error";
+import {compararPosicaoNoPlano, primeiraPosicao, type PosicaoNoPlano} from "../domains/financial/plano-contas/plano-contas-regras";
 import {contasBancariasService} from "../domains/financial/contas-bancarias/contas-bancarias.service";
 import {requireTenant, tenantScope, tenantWhere} from "../lib/tenant-scope";
 import {withPermission} from "../middlewares/withPermission";
@@ -284,6 +285,8 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
                 mes: mesExpr,
                 tipo: lancamentosTable.tipo,
                 categoria: planoContasTable.categoria,
+                tipo_plano: planoContasTable.tipo,
+                ordem_categoria: planoContasTable.ordem_categoria,
                 transferencia_grupo_id: lancamentosTable.transferencia_grupo_id,
                 total: sql<number>`COALESCE(SUM(COALESCE(
                 ${lancamentosTable.valor_quitado},
@@ -300,6 +303,8 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
                 mesExpr,
                 lancamentosTable.tipo,
                 planoContasTable.categoria,
+                planoContasTable.tipo,
+                planoContasTable.ordem_categoria,
                 lancamentosTable.transferencia_grupo_id,
             );
 
@@ -307,6 +312,10 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
         const saidasPorCategoria = new Map<string, Map<number, number>>();
         const transferenciasCredito = new Map<number, number>();
         const transferenciasDebito = new Map<number, number>();
+        // Linhas na ordem do Plano de Contas (tipo, ordem manual); "Sem Categoria" no fim.
+        // Uma posição por seção: "34343" de receita e de despesa ficam cada uma no seu lugar.
+        const posicaoEntradas = new Map<string, PosicaoNoPlano>();
+        const posicaoSaidas = new Map<string, PosicaoNoPlano>();
 
         for (const row of rows) {
             const mes = Number(row.mes);
@@ -320,6 +329,12 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
                 continue;
             }
 
+            const posicao = row.tipo === "CR" ? posicaoEntradas : posicaoSaidas;
+            posicao.set(categoria, primeiraPosicao(posicao.get(categoria), {
+                nome: categoria,
+                tipo: row.tipo_plano,
+                ordem_categoria: row.categoria == null ? null : row.ordem_categoria,
+            }));
             const target = row.tipo === "CR" ? entradasPorCategoria : saidasPorCategoria;
             if (!target.has(categoria)) target.set(categoria, new Map());
             const mMap = target.get(categoria)!;
@@ -337,9 +352,11 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
             return {codigo, descricao, valores, total: fromCents(totalCents)};
         };
 
-        const entradas = Array.from(entradasPorCategoria.entries()).map(([cat, map], i) =>
+        const naOrdemDoPlano = (fonte: Map<string, Map<number, number>>, posicao: Map<string, PosicaoNoPlano>) =>
+            [...fonte.entries()].sort(([a], [b]) => compararPosicaoNoPlano(posicao.get(a)!, posicao.get(b)!));
+        const entradas = naOrdemDoPlano(entradasPorCategoria, posicaoEntradas).map(([cat, map], i) =>
             linhaCategoria(`E.${i + 1}`, cat, map, 1));
-        const saidas = Array.from(saidasPorCategoria.entries()).map(([cat, map], i) =>
+        const saidas = naOrdemDoPlano(saidasPorCategoria, posicaoSaidas).map(([cat, map], i) =>
             linhaCategoria(`S.${i + 1}`, cat, map, -1));
 
         return successResponse(res, {
@@ -401,6 +418,7 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
                     categoria: planoContasTable.categoria,
                     subcategoria: planoContasTable.subcategoria,
                     tipo_plano: planoContasTable.tipo,
+                    ordem_categoria: planoContasTable.ordem_categoria,
                     mes: metasTable.mes,
                     valor_projetado: metasTable.valor_projetado,
                 })
@@ -414,6 +432,7 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
                     categoria: planoContasTable.categoria,
                     subcategoria: planoContasTable.subcategoria,
                     tipo_plano: planoContasTable.tipo,
+                    ordem_categoria: planoContasTable.ordem_categoria,
                     tipo_lancamento: lancamentosTable.tipo,
                     mes: extractMonth(lancamentosTable.data_quitacao),
                     valor_quitado: lancamentosTable.valor_quitado,
@@ -442,7 +461,12 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
         // mais as retenções na fonte do título já fechado (a meta é pelo bruto da nota).
         const realizadoMap = new Map<string, number>();
         const jurosMap = new Map<string, number>();
-        const planoInfo = new Map<number, { categoria: string | null; subcategoria: string | null; tipo: TipoMeta }>();
+        const planoInfo = new Map<number, {
+            categoria: string | null;
+            subcategoria: string | null;
+            tipo: TipoMeta;
+            ordem_categoria: number | null;
+        }>();
         for (const r of realizadosRows) {
             if (r.plano_conta_id == null || r.mes == null) continue;
             const mesNum = Number(r.mes);
@@ -459,12 +483,14 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
                     categoria: r.categoria ?? null,
                     subcategoria: r.subcategoria ?? null,
                     tipo,
+                    ordem_categoria: r.ordem_categoria ?? null,
                 });
             }
         }
 
         const metaKeys = new Set(metasRows.map((m) => `${m.plano_conta_id}_${m.mes}`));
-        const rows = metasRows.map(({tipo_plano, ...m}) => {
+        // ordem_categoria: a tela lista as categorias na mesma ordem do Plano de Contas.
+        const rows = metasRows.map(({tipo_plano, ordem_categoria, ...m}) => {
             const key = `${m.plano_conta_id}_${m.mes}`;
             const projetado = toNumber(m.valor_projetado);
             const realizado = fromCents(realizadoMap.get(key) ?? 0);
@@ -474,6 +500,7 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
             return {
                 ...m,
                 tipo: tipoDaMeta(tipo_plano),
+                ordem_categoria: ordem_categoria ?? null,
                 valor_projetado: projetado,
                 valor_realizado: realizado,
                 juros,
@@ -494,6 +521,7 @@ router.get("/relatorios/metas", withPermission(PERM.RELATORIOS_METAS), async (re
                 categoria: info?.categoria ?? null,
                 subcategoria: info?.subcategoria ?? null,
                 tipo: info?.tipo ?? "despesa",
+                ordem_categoria: info?.ordem_categoria ?? null,
                 mes,
                 valor_projetado: 0,
                 valor_realizado: realizado,
