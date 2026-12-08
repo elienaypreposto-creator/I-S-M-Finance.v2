@@ -41,6 +41,27 @@ function createTransporter() {
 
 const FROM = process.env.SMTP_FROM ?? "ISM Finance <noreply@ism.finance>";
 
+/** Link que valida o código e abre a definição de senha (/definir-senha, modo ativação). */
+export function linkSenhaUnica(originUrl: string, email: string, otp: string): string {
+    return `${originUrl}/definir-senha?email=${encodeURIComponent(email)}&token=${encodeURIComponent(otp)}`;
+}
+
+function escaparHtml(texto: string): string {
+    return texto.replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]!));
+}
+
+function logFalhaSmtp(to: string, error: unknown): void {
+    const smtpErr = error as { code?: string; response?: string; responseCode?: number; command?: string };
+    console.error("[SMTP ERROR] Falha física no envio do e-mail:", {
+        to,
+        code: smtpErr.code,
+        responseCode: smtpErr.responseCode,
+        response: smtpErr.response,
+        command: smtpErr.command,
+        raw: error,
+    });
+}
+
 /**
  * E-mail de boas-vindas para fluxo OTP (sem senha definida pelo admin).
  *
@@ -48,7 +69,7 @@ const FROM = process.env.SMTP_FROM ?? "ISM Finance <noreply@ism.finance>";
  * onde ele valida o código e define a própria senha.
  */
 export async function sendWelcomeEmail(to: string, nome: string, otp: string, originUrl: string): Promise<void> {
-    const link = `${originUrl}/definir-senha?email=${encodeURIComponent(to)}&token=${encodeURIComponent(otp)}`;
+    const link = linkSenhaUnica(originUrl, to, otp);
     const manualUrl = `${originUrl}/primeiro-acesso`;
 
     // Formata o OTP em dois grupos de 4 para facilitar a leitura manual (ex: "3RXM 5WKP")
@@ -167,6 +188,75 @@ export async function sendWelcomeEmail(to: string, nome: string, otp: string, or
             command: smtpErr.command,
             raw: error,
         });
+        throw error;
+    }
+}
+
+/**
+ * Nova senha única gerada pelo administrador (POST /usuarios/:id/senha-unica).
+ * Mesmo código e link do primeiro acesso; o texto avisa que a senha anterior deixou de valer.
+ */
+export async function sendNovaSenhaUnicaEmail(to: string, nome: string, otp: string, originUrl: string): Promise<void> {
+    const link = linkSenhaUnica(originUrl, to, otp);
+    const manualUrl = `${originUrl}/primeiro-acesso`;
+    const nomeSeguro = escaparHtml(nome);
+
+    try {
+        await createTransporter().sendMail({
+            from: FROM,
+            to,
+            subject: "ISM Finance - Nova senha única para o seu acesso",
+            text: [
+                `Olá, ${nome}!`,
+                ``,
+                `O administrador do ISM Finance gerou uma nova senha única para a sua conta.`,
+                `A senha anterior deixou de funcionar.`,
+                ``,
+                `  CÓDIGO: ${otp}`,
+                ``,
+                `Clique no link abaixo para definir a sua nova senha:`,
+                `${link}`,
+                ``,
+                `Ou acesse ${manualUrl} e informe o código acima.`,
+                ``,
+                `O código é de uso único. Se você não pediu este acesso, avise o administrador.`,
+            ].join("\n"),
+            html: `
+<div style="font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">
+  <div style="background:#0f111a;padding:24px;text-align:center;">
+    <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:3px;text-transform:uppercase;color:#60a5fa;">ISM FINANCE</p>
+    <h1 style="color:#ffffff;margin:6px 0 0;font-size:22px;font-weight:700;">Nova senha única</h1>
+  </div>
+  <div style="padding:32px 28px;">
+    <h2 style="color:#111827;font-size:18px;margin:0 0 8px;">Olá, ${nomeSeguro}!</h2>
+    <p style="color:#4b5563;font-size:14px;line-height:1.7;margin:0 0 24px;">
+      O administrador do <strong>ISM Finance</strong> gerou uma nova senha única para a sua conta.
+      <strong>A senha anterior deixou de funcionar.</strong> Use o código ou o botão abaixo para definir a nova senha.
+    </p>
+    <div style="background:#0f111a;border-radius:10px;padding:24px 20px;margin:0 0 24px;text-align:center;">
+      <p style="margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#94a3b8;">Código</p>
+      <span style="font-family:'Courier New',Courier,monospace;font-size:34px;font-weight:700;letter-spacing:8px;color:#38bdf8;">${otp}</span>
+      <p style="margin:12px 0 0;font-size:11px;color:#64748b;">
+        Informe este código em <a href="${manualUrl}" style="color:#38bdf8;">/primeiro-acesso</a> se o botão não funcionar.
+      </p>
+    </div>
+    <div style="text-align:center;margin:0 0 20px;">
+      <a href="${link}" style="display:inline-block;background:#0ea5e9;color:#ffffff;padding:14px 32px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;">
+        Definir nova senha →
+      </a>
+    </div>
+    <p style="color:#4b5563;font-size:12px;line-height:1.6;background:#fef9ec;border-left:3px solid #f59e0b;padding:10px 14px;border-radius:4px;margin:0;">
+      O código e o link são de <strong>uso único</strong>. Se você não pediu este acesso, avise o administrador.
+    </p>
+    <p style="color:#9ca3af;font-size:10px;text-align:center;margin:20px 0 0;line-height:1.5;">
+      Se o botão não funcionar, copie e cole no navegador:<br>
+      <span style="word-break:break-all;color:#6b7280;">${link}</span>
+    </p>
+  </div>
+</div>`,
+        });
+    } catch (error: unknown) {
+        logFalhaSmtp(to, error);
         throw error;
     }
 }

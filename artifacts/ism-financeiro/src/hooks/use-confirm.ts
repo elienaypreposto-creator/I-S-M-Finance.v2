@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef } from "react";
+import type { LucideIcon } from "lucide-react";
 
 // ─── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -9,6 +10,8 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** "destructive" aplica cor vermelha no botão de confirmar */
   variant?: "default" | "destructive";
+  /** Troca o ícone padrão da variante (ex.: a lixeira do destructive). */
+  icon?: LucideIcon;
 }
 
 interface ConfirmState extends ConfirmOptions {
@@ -67,6 +70,7 @@ export function useConfirm() {
       confirmLabel: state.confirmLabel ?? "Confirmar",
       cancelLabel: state.cancelLabel ?? "Cancelar",
       variant: state.variant ?? "default",
+      icon: state.icon,
       onConfirm: handleConfirm,
       onCancel: handleCancel,
     },

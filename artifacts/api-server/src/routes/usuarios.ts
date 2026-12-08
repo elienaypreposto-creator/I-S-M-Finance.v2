@@ -4,6 +4,7 @@
  * GET    /usuarios                       - Lista paginada
  * POST   /usuarios                       - Cria usuário + envia OTP por e-mail
  * PUT    /usuarios/:id                   - Atualização
+ * POST   /usuarios/:id/senha-unica       - Nova senha única (OTP) gerada pelo admin; derruba as sessões
  * GET    /usuarios/:id/permissoes        - Leitura de permissões (empresa ativa do autor)
  * PUT    /usuarios/:id/permissoes        - Substituição de permissões (empresa ativa do autor)
  *                                         (exige admin:permissoes:conceder; allowlist z.enum; "*" recusado;
@@ -34,10 +35,13 @@ import {
 import {invalidateTenantCache} from "../middlewares/tenant";
 import {requireTenant, tenantWhere} from "../lib/tenant-scope";
 import {
+    linkSenhaUnica,
     sendWelcomeEmail,
     sendAdminCreatedAccountEmail,
+    sendNovaSenhaUnicaEmail,
 } from "../services/email.service";
 import {revokeAllTokensForUser} from "../services/session.service";
+import {sessoes} from "../services/sessoes.service";
 import {frontendUrlDefinida, logFrontendUrlAusente} from "../lib/frontend-url";
 import {denylistUser} from "../services/denylist.service";
 import {generateOtp} from "../services/token.service";
@@ -602,6 +606,146 @@ router.put(
                 "Erro ao atualizar usuário.",
                 e,
             );
+        }
+    },
+);
+
+/**
+ * Nova senha única gerada pelo admin, para quem perdeu o acesso (substitui o UPDATE manual
+ * no banco). Mesmo OTP do Fluxo B do POST /usuarios: a senha atual é trocada por uma
+ * aleatória, as sessões caem e o usuário define a nova senha pelo link (/definir-senha) ou
+ * pelo código em /primeiro-acesso. `ultimo_acesso` não muda: o verify-otp não depende dele.
+ *
+ * O código e o link voltam na resposta para o admin repassar por outro canal; se o e-mail
+ * falhar, a troca vale assim mesmo (`emailEnviado: false`).
+ */
+router.post(
+    "/usuarios/:id/senha-unica",
+    withPermission("admin:usuarios:editar"),
+    async (req, res) => {
+        try {
+            const id = parseInt(String(req.params.id), 10);
+
+            if (isNaN(id)) {
+                return errorResponse(res, 400, "VALIDATION_ERROR", "ID de usuário inválido.");
+            }
+
+            const {empresaId} = requireTenant(req);
+            if (!(await targetPertenceAEmpresa(id, empresaId))) {
+                return errorResponse(res, 404, "NOT_FOUND", "Usuário não encontrado.");
+            }
+
+            if (id === req.user!.id) {
+                return errorResponse(
+                    res,
+                    422,
+                    "PROPRIA_CONTA",
+                    "Você não pode gerar uma senha única para si mesmo. Troque a sua senha em Minha Conta.",
+                );
+            }
+
+            const [alvo] = await db
+                .select({...USUARIO_PUBLIC_COLS, superadmin: usuariosTable.superadmin})
+                .from(usuariosTable)
+                .where(eq(usuariosTable.id, id))
+                .limit(1);
+
+            if (!alvo) {
+                return errorResponse(res, 404, "NOT_FOUND", "Usuário não encontrado.");
+            }
+
+            const {superadmin: alvoSuperadmin, ...antes} = alvo;
+            req.auditAntes = antes;
+
+            if (alvoSuperadmin && !req.user!.superadmin) {
+                return errorResponse(
+                    res,
+                    403,
+                    "FORBIDDEN",
+                    "Só um superadmin pode gerar senha única para outro superadmin.",
+                );
+            }
+
+            if (alvo.bloqueado) {
+                return errorResponse(
+                    res,
+                    409,
+                    "USUARIO_BLOQUEADO",
+                    "Usuário bloqueado. Desbloqueie o usuário antes de gerar uma senha única.",
+                );
+            }
+
+            const frontendUrl = frontendUrlDefinida();
+            if (!frontendUrl) {
+                console.error(logFrontendUrlAusente("senha única (POST /usuarios/:id/senha-unica)", req.id));
+                return errorResponse(
+                    res,
+                    500,
+                    "CONFIGURATION_ERROR",
+                    "Serviço temporariamente indisponível. Contacte o administrador.",
+                );
+            }
+
+            const otp = generateOtp();
+            const [otpHash, senhaHash] = await Promise.all([
+                bcrypt.hash(otp, BCRYPT_SALT_ROUNDS),
+                bcrypt.hash(crypto.randomBytes(32).toString("hex"), BCRYPT_SALT_ROUNDS),
+            ]);
+
+            // Só grava se continuar desbloqueado (bloqueio concorrente entre a leitura e aqui).
+            const [atualizado] = await db
+                .update(usuariosTable)
+                .set({
+                    senha_hash: senhaHash,
+                    senha_unica_hash: otpHash,
+                    senha_unica_utilizada: false,
+                    updated_at: new Date(),
+                })
+                .where(and(eq(usuariosTable.id, id), eq(usuariosTable.bloqueado, false)))
+                .returning({id: usuariosTable.id});
+
+            if (!atualizado) {
+                return errorResponse(
+                    res,
+                    409,
+                    "USUARIO_BLOQUEADO",
+                    "Usuário bloqueado. Desbloqueie o usuário antes de gerar uma senha única.",
+                );
+            }
+
+            // A senha antiga já não entra; derruba também o que foi aberto com ela.
+            await revokeAllTokensForUser(id);
+            await sessoes.encerrarTodas(id);
+            await denylistUser(id);
+
+            let emailEnviado = true;
+            try {
+                await sendNovaSenhaUnicaEmail(alvo.email, alvo.nome, otp, frontendUrl);
+            } catch {
+                // O motivo já foi para o log pelo email.service; o admin recebe o código na resposta.
+                emailEnviado = false;
+                console.warn(`[${req.id}] senha única: e-mail não enviado para o usuário ${id}; código devolvido ao admin.`);
+            }
+
+            // A resposta carrega o código: não pode ficar em cache.
+            res.set("Cache-Control", "no-store");
+            return successResponse(
+                res,
+                {
+                    usuario_id: id,
+                    email: alvo.email,
+                    codigo: otp,
+                    link: linkSenhaUnica(frontendUrl, alvo.email, otp),
+                    emailEnviado,
+                },
+                {
+                    message: emailEnviado
+                        ? "Senha única gerada e enviada por e-mail."
+                        : "Senha única gerada, mas o e-mail não foi enviado. Repasse o link ao usuário.",
+                },
+            );
+        } catch (e: unknown) {
+            return errorResponse(res, 500, "INTERNAL_ERROR", "Erro ao gerar senha única.", e);
         }
     },
 );
