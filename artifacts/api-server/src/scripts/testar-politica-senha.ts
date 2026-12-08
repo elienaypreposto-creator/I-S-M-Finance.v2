@@ -12,7 +12,7 @@ import { validatePasswordPolicy } from "../utils/password-policy";
 const ctx = { email: "teste@ism.com", nome: "Maria Silva" };
 
 const casos: Array<[string, string]> = [
-  ["12345678901", "TOO_SHORT"],
+  ["1234567", "TOO_SHORT"],
   ["password1234", "PWNED"],
   ["lagarto-violeta atravessa a ponte 48", "ACEITA"],
   ["teste@ism.com1234", "CONTAINS_EMAIL"],

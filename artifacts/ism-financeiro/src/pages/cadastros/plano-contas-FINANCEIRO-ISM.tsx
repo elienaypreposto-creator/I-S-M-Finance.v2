@@ -1,12 +1,45 @@
 import {tenantQueryKey} from "@/lib/tenant-query";
-import {useState, useMemo} from "react";
+import {useState, useMemo, type ReactNode} from "react";
+import {createPortal} from "react-dom";
+import {
+    DndContext,
+    DragOverlay,
+    KeyboardSensor,
+    MeasuringStrategy,
+    PointerSensor,
+    TouchSensor,
+    useSensor,
+    useSensors,
+    type Announcements,
+    type CollisionDetection,
+    type DragEndEvent,
+    type DragStartEvent,
+    type ScreenReaderInstructions,
+    type UniqueIdentifier,
+} from "@dnd-kit/core";
+import {SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy} from "@dnd-kit/sortable";
+import {CSS} from "@dnd-kit/utilities";
 import {useForm, useWatch, Controller} from "react-hook-form";
 import {zodResolver} from "@hookform/resolvers/zod";
 import {z} from "zod";
 import {PageHeader} from "@/components/shared/page-header";
-import {Plus, Lock, ChevronDown, ChevronUp} from "lucide-react";
+import {Plus, Lock, ChevronDown, ChevronUp, GripVertical} from "lucide-react";
 import {limparNome, normalizarNome} from "@/lib/nomes";
-import {acharPlanoDuplicado, categoriaExistente, grupoDreCompativel} from "@/lib/plano-contas-regras";
+import {
+    MAX_SUBCATEGORIA,
+    MENSAGEM_MAX_SUBCATEGORIA,
+    acharPlanoDuplicado,
+    TIPOS_PLANO,
+    agruparPorCategoria,
+    categoriaExistente,
+    grupoDreCompativel,
+    faixaAlinhada,
+    faixaSobPonteiro,
+    reordenarCategorias,
+    type TipoPlano,
+} from "@/lib/plano-contas-regras";
+import {useAuth} from "@/hooks/use-auth";
+import {PERM} from "@/lib/permissoes";
 import {BotaoEditar, BotaoExcluir} from "@/components/shared/botoes-acao";
 import {useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {useToast} from "@/hooks/use-toast";
@@ -36,7 +69,7 @@ import {
     type DefinicaoFiltro,
 } from "@/components/shared/filtros";
 
-// Filtros da tela (ISMF-33): valores reais do campo `tipo` do plano de contas.
+// Filtros da tela (ISMF-33): valores do campo `tipo` do plano de contas (só receita e despesa).
 const DEFINICOES_FILTROS: DefinicaoFiltro[] = [
     {
         chave: "tipo",
@@ -44,7 +77,6 @@ const DEFINICOES_FILTROS: DefinicaoFiltro[] = [
         tipo: "multi",
         opcoes: [
             {valor: "receita", rotulo: "Receita"},
-            {valor: "custo", rotulo: "Custo"},
             {valor: "despesa", rotulo: "Despesa"},
         ],
     },
@@ -57,37 +89,35 @@ type PlanoConta = {
     subcategoria: string | null;
     grupo_dre: string | null;
     ativo: boolean;
+    /** Posição da categoria no tipo (ordem manual); igual em todas as linhas da categoria. */
+    ordem_categoria: number;
 };
 
-// Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita, custo, despesa).
+// Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita ou despesa).
+// Só Receitas e Despesas: não há linha de custo na DRE (nem tipo custo no plano).
 const ROTULO_GRUPO_DRE_AUTOMATICO = "Automático (segue o tipo)";
 const OPCOES_GRUPO_DRE = [
     {value: "", label: ROTULO_GRUPO_DRE_AUTOMATICO},
     {value: "receita", label: "Receita bruta"},
     {value: "deducao", label: "Dedução da receita (impostos sobre faturamento)"},
-    {value: "custo", label: "Custo dos serviços prestados"},
-    {value: "despesa", label: "Despesa operacional"},
+    {value: "despesa", label: "Despesa"},
     {value: "fora", label: "Fora da DRE (empréstimo, aporte, investimento, retenção repassada)"},
 ];
 const ROTULO_CURTO_GRUPO_DRE: Record<string, string> = {
     receita: "Receita bruta",
     deducao: "Dedução",
-    custo: "Custo",
     despesa: "Despesa",
     fora: "Fora da DRE",
 };
 
-// Comparador alfabético
-const collator = new Intl.Collator("pt-BR", {sensitivity: "base"});
-
 const planoContaFormSchema = z.object({
-    tipo: z.enum(["receita", "custo", "despesa"], {
+    tipo: z.enum(TIPOS_PLANO, {
         required_error: "Selecione o tipo.",
         invalid_type_error: "Tipo inválido.",
     }),
     categoria: z.string().trim().min(1, "Categoria é obrigatória."),
-    subcategoria: z.string().trim().optional().default(""),
-    grupo_dre: z.enum(["", "receita", "deducao", "custo", "despesa", "fora"]).default(""),
+    subcategoria: z.string().trim().max(MAX_SUBCATEGORIA, MENSAGEM_MAX_SUBCATEGORIA).optional().default(""),
+    grupo_dre: z.enum(["", "receita", "deducao", "despesa", "fora"]).default(""),
 }).refine((v) => grupoDreCompativel(v.tipo, v.grupo_dre), {
     path: ["grupo_dre"],
     message: "Esta linha da DRE não combina com o tipo escolhido.",
@@ -105,6 +135,91 @@ type FormModalProps = {
 };
 
 // Modal simples para formulário de Conta
+// ─── Arrastar categorias (ordem manual) ─────────────────────────────────────
+// Só as categorias se movem, dentro da própria seção (Receitas ou Despesas). As
+// subcategorias ficam em ordem alfabética. Mouse, toque e teclado (dnd-kit).
+
+/** Alça de arraste de uma categoria: ref e props (atributos + listeners) do dnd-kit. */
+type AlcaArraste = {
+    ref: (el: HTMLElement | null) => void;
+    props: Record<string, unknown>;
+    desabilitada: boolean;
+};
+
+function CategoriaOrdenavel({id, desabilitada, children}: {
+    id: string;
+    desabilitada: boolean;
+    children: (alca: AlcaArraste) => ReactNode;
+}) {
+    const {attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging} =
+        useSortable({id, disabled: desabilitada, attributes: {roleDescription: "categoria reordenável"}});
+    return (
+        <div
+            ref={setNodeRef}
+            style={{transform: CSS.Translate.toString(transform), transition}}
+            // O original vira um marcador esmaecido no lugar onde vai cair; quem segue o ponteiro é o DragOverlay.
+            className={cn("space-y-1 rounded-lg", isDragging && "opacity-40 ring-1 ring-dashed ring-primary/50")}
+        >
+            {children({ref: setActivatorNodeRef, props: {...attributes, ...listeners}, desabilitada})}
+        </div>
+    );
+}
+
+/**
+ * Onde a categoria vai cair. Com o mouse ou o dedo, é a categoria sob o ponteiro (nos
+ * vãos, a mais próxima), comparada com a posição original de cada uma. O closestCenter
+ * do dnd-kit comparava centros: com categorias abertas de alturas diferentes, o centro
+ * fica longe do cabeçalho e a categoria caía na posição vizinha. Pelo teclado, vale a
+ * categoria alinhada com a prévia (as setas pulam de uma para outra).
+ */
+const colisaoCategorias: CollisionDetection = ({pointerCoordinates, collisionRect, droppableContainers, droppableRects}) => {
+    const alvos = droppableContainers.flatMap((container) => {
+        const rect = droppableRects.get(container.id);
+        return rect ? [{container, rect}] : [];
+    });
+    const faixas = alvos.map(({rect}) => ({top: rect.top, bottom: rect.bottom}));
+    const i = pointerCoordinates
+        ? faixaSobPonteiro(pointerCoordinates.y, faixas)
+        : faixaAlinhada({top: collisionRect.top, bottom: collisionRect.bottom}, faixas);
+    return i < 0 ? [] : [{id: alvos[i].container.id, data: {droppableContainer: alvos[i].container, value: 0}}];
+};
+
+/** Mede as categorias de novo a cada mudança de layout (abrir/fechar, dados recarregados). */
+const MEDICAO_CATEGORIAS = {droppable: {strategy: MeasuringStrategy.Always}};
+
+/**
+ * A página só rola sozinha com o ponteiro colado na borda (8% da janela, ~70px). No padrão
+ * do dnd-kit (20%, ~180px numa janela de 900px) a página rolava com o ponteiro parado sobre
+ * uma categoria do alto da tela e ela caía na posição vizinha.
+ */
+const ROLAGEM_CATEGORIAS = {threshold: {x: 0, y: 0.08}};
+
+/** Textos do leitor de tela do dnd-kit em português, com a posição na lista. */
+function acessibilidadeCategorias(ids: string[], nomes: Map<string, string>): {
+    announcements: Announcements;
+    screenReaderInstructions: ScreenReaderInstructions;
+} {
+    const nome = (id: UniqueIdentifier) => nomes.get(String(id)) ?? "categoria";
+    const posicao = (id: UniqueIdentifier | undefined) => `${ids.indexOf(String(id)) + 1} de ${ids.length}`;
+    return {
+        screenReaderInstructions: {
+            draggable:
+                "Para mudar a ordem da categoria, arraste com o mouse ou o dedo. Pelo teclado: Espaço ou Enter pega, " +
+                "setas para cima e para baixo movem, Espaço ou Enter solta e Esc cancela.",
+        },
+        announcements: {
+            onDragStart: ({active}) => `Categoria ${nome(active.id)} pega, posição ${posicao(active.id)}.`,
+            onDragOver: ({active, over}) =>
+                over ? `Categoria ${nome(active.id)} na posição ${posicao(over.id)}.` : "Fora da lista de categorias.",
+            onDragEnd: ({active, over}) =>
+                over
+                    ? `Categoria ${nome(active.id)} solta na posição ${posicao(over.id)}.`
+                    : "Categoria solta fora da lista; a ordem não mudou.",
+            onDragCancel: ({active}) => `Movimento cancelado; ${nome(active.id)} voltou ao lugar.`,
+        },
+    };
+}
+
 function FormModal({
                        isOpen,
                        onClose,
@@ -134,6 +249,8 @@ function FormModal({
     // Só as linhas da DRE coerentes com o tipo (receita não vai para despesa etc.).
     const tipoAtual = useWatch({control, name: "tipo"});
     const opcoesGrupoDre = OPCOES_GRUPO_DRE.filter((o) => grupoDreCompativel(tipoAtual, o.value));
+    // Mesma conta do zod (trim): espaços nas pontas não contam.
+    const tamanhoSubcategoria = (useWatch({control, name: "subcategoria"}) ?? "").trim().length;
 
     function handleTipoChange(novoTipo: string, onChange: (v: string) => void) {
         onChange(novoTipo);
@@ -197,7 +314,6 @@ function FormModal({
                                         onChange={(v) => handleTipoChange(v, field.onChange)}
                                         opcoes={[
                                             {value: "receita", label: "Receita"},
-                                            {value: "custo", label: "Custo"},
                                             {value: "despesa", label: "Despesa"},
                                         ]}
                                     />
@@ -250,9 +366,26 @@ function FormModal({
                                 id="plano-conta-subcategoria"
                                 type="text"
                                 {...register("subcategoria")}
-                                className="mt-1 w-full bg-black/20 border border-white/10 rounded-lg p-2.5 text-white outline-none focus:border-primary/50"
+                                aria-invalid={!!errors.subcategoria}
+                                aria-describedby="plano-conta-subcategoria-contador"
+                                className={`mt-1 w-full bg-black/20 border rounded-lg p-2.5 text-white outline-none focus:border-primary/50 ${
+                                    errors.subcategoria ? 'border-destructive/60' : 'border-white/10'
+                                }`}
                                 placeholder="Ex: Aluguel"
                             />
+                            {/* Sem maxLength: colar um nome maior mostra o aviso em vez de cortar calado. */}
+                            <p
+                                id="plano-conta-subcategoria-contador"
+                                className={cn(
+                                    "text-xs mt-1 text-right tabular-nums",
+                                    tamanhoSubcategoria > MAX_SUBCATEGORIA ? "text-destructive" : "text-muted-foreground/80",
+                                )}
+                            >
+                                {tamanhoSubcategoria}/{MAX_SUBCATEGORIA} caracteres
+                            </p>
+                            {errors.subcategoria && (
+                                <p className="text-xs text-destructive mt-1">{errors.subcategoria.message}</p>
+                            )}
                         </div>
 
                         {/* Linha da DRE */}
@@ -304,6 +437,8 @@ export default function PlanoContas() {
     const queryClient = useQueryClient();
     const {toast} = useToast();
     const {confirm, ConfirmDialogProps} = useConfirm();
+    const {hasPermission} = useAuth();
+    const podeReordenar = hasPermission(PERM.PLANO_CONTAS_EDITAR);
 
     const [modal, setModal] = useState<{
         open: boolean;
@@ -319,10 +454,8 @@ export default function PlanoContas() {
         lockedCategoria: false,
     });
 
-    type TipoPlano = "receita" | "custo" | "despesa";
     const [tiposAbertos, setTiposAbertos] = useState<Record<TipoPlano, boolean>>({
         receita: true,
-        custo: true,
         despesa: true,
     });
     const [catsAbertas, setCatsAbertas] = useState<Record<string, boolean>>({});
@@ -387,6 +520,57 @@ export default function PlanoContas() {
             });
         }
     });
+
+    // Ordem manual das categorias: grava a sequência inteira do tipo e já mostra na tela.
+    const ordemMutation = useMutation({
+        mutationFn: (dados: { tipo: TipoPlano; categorias: string[] }) =>
+            fetchApiData<PlanoConta[]>("/plano-contas/ordem-categorias", {
+                method: 'PUT',
+                body: JSON.stringify(dados),
+            }),
+        onMutate: async ({tipo, categorias}) => {
+            const chave = tenantQueryKey('plano-contas');
+            await queryClient.cancelQueries({queryKey: chave});
+            const anterior = queryClient.getQueryData<PlanoConta[]>(chave);
+            const posicao = new Map(categorias.map((c, i) => [normalizarNome(c), i + 1]));
+            queryClient.setQueryData<PlanoConta[]>(chave, (lista = []) =>
+                lista.map((c) =>
+                    c.tipo === tipo && posicao.has(normalizarNome(c.categoria))
+                        ? {...c, ordem_categoria: posicao.get(normalizarNome(c.categoria))!}
+                        : c,
+                ),
+            );
+            return {anterior};
+        },
+        onError: (error: Error, _dados, contexto) => {
+            if (contexto?.anterior) queryClient.setQueryData(tenantQueryKey('plano-contas'), contexto.anterior);
+            toast({variant: 'destructive', title: 'Erro ao reordenar', description: error.message});
+        },
+        onSettled: () => {
+            // Comboboxes de lançamento, conciliação, metas etc. usam a mesma ordem.
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas')});
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas-modal')});
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas-filtro')});
+        },
+    });
+
+    // Arrastar: distância mínima no mouse (o clique no nome continua abrindo/fechando),
+    // toque com espera curta (não briga com a rolagem) e teclado nas setas.
+    const sensores = useSensors(
+        useSensor(PointerSensor, {activationConstraint: {distance: 5}}),
+        useSensor(TouchSensor, {activationConstraint: {delay: 200, tolerance: 8}}),
+        useSensor(KeyboardSensor, {coordinateGetter: sortableKeyboardCoordinates}),
+    );
+    const [arrastando, setArrastando] = useState<{ tipo: TipoPlano; id: string } | null>(null);
+
+    const handleSoltarCategoria = (tipo: TipoPlano, categorias: string[], evento: DragEndEvent) => {
+        setArrastando(null);
+        const {active, over} = evento;
+        if (!over) return;
+        const ids = categorias.map((c) => normalizarNome(c));
+        const nova = reordenarCategorias(categorias, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
+        if (nova) ordemMutation.mutate({tipo, categorias: nova});
+    };
 
     const handleCreate = (tipoDef?: string) => {
         setModal(prev => ({
@@ -460,7 +644,7 @@ export default function PlanoContas() {
         });
     };
 
-    // ── Filtros na URL (?tipo=receita,custo&q=) aplicados no navegador ──
+    // ── Filtros na URL (?tipo=receita,despesa&q=) aplicados no navegador ──
     const filtros = useFiltrosNaUrl(DEFINICOES_FILTROS);
     const busca = filtros.ler("q");
     const filtroTipo = filtros.valores.tipo;
@@ -472,12 +656,11 @@ export default function PlanoContas() {
     );
 
     const receitas = contasFiltradas.filter(c => c.tipo === 'receita');
-    const custos = contasFiltradas.filter(c => c.tipo === 'custo');
     const despesas = contasFiltradas.filter(c => c.tipo === 'despesa');
 
     const totalVisivel = contasFiltradas.filter((c) => casaMulti(filtroTipo, c.tipo)).length;
     const temFiltroOuBusca = filtros.contagem > 0 || Boolean(busca);
-    const nenhumTipoVisivel = !(['receita', 'custo', 'despesa'] as TipoPlano[]).some(tipoVisivel);
+    const nenhumTipoVisivel = !TIPOS_PLANO.some(tipoVisivel);
     const anuncio = isLoading
         ? ''
         : `${totalVisivel} ${totalVisivel === 1 ? 'item do plano de contas encontrado' : 'itens do plano de contas encontrados'}`;
@@ -490,33 +673,98 @@ export default function PlanoContas() {
         setCatsAbertas((prev) => ({...prev, [key]: prev[key] === false}));
     };
 
-    // Agrupa por categoria normalizada (mesma regra da duplicata: sem caixa/acento/espaços)
-    const groupByCategoriaOrdenado = (items: PlanoConta[]) => {
-        const grouped: Record<string, { label: string; items: PlanoConta[] }> = {};
-
-        items.forEach(item => {
-            const key = normalizarNome(item.categoria);
-            const labelLimpo = limparNome(item.categoria);
-            if (!grouped[key]) {
-                grouped[key] = {label: labelLimpo, items: []};
-            }
-            grouped[key].items.push(item);
-        });
-
-        Object.values(grouped).forEach(group => {
-            group.items.sort((a, b) =>
-                collator.compare((a.subcategoria || "").trim(), (b.subcategoria || "").trim())
-            );
-        });
-
-        return Object.values(grouped)
-            .sort((a, b) => collator.compare(a.label, b.label))
-            .map(group => [group.label, group.items] as [string, PlanoConta[]]);
-    };
+    // Agrupa por categoria normalizada (mesma regra da duplicata: sem caixa/acento/espaços):
+    // categorias na ordem manual, subcategorias em ordem alfabética.
+    const groupByCategoriaOrdenado = (items: PlanoConta[]) =>
+        agruparPorCategoria(items).map((g) => [g.categoria, g.itens] as [string, PlanoConta[]]);
 
     const renderSection = (title: string, tipoCode: string, colorConfig: any, items: PlanoConta[], tipoDef: TipoPlano) => {
         const groupedEntries = groupByCategoriaOrdenado(items);
         const tipoAberto = tiposAbertos[tipoDef];
+        // Reordenar mexe na sequência completa do tipo: com busca a lista visível é parcial.
+        const reordenavel = podeReordenar && !busca;
+        const categoriasNaOrdem = groupedEntries.map(([categoria]) => categoria);
+        const idsCategorias = categoriasNaOrdem.map((c) => normalizarNome(c));
+        const nomesCategorias = new Map(categoriasNaOrdem.map((c) => [normalizarNome(c), c]));
+        const emArraste = arrastando?.tipo === tipoDef ? groupedEntries.find(([c]) => normalizarNome(c) === arrastando.id) : undefined;
+
+        const renderCategoria = (categoria: string, subcontas: PlanoConta[], alca: AlcaArraste | null) => {
+            const catAberta = isCatAberta(tipoDef, categoria);
+            return (
+                <>
+                    <div
+                        className="flex items-center justify-between pl-2 mb-2 border-l-2 border-white/20 group/cat">
+                        <div className="flex items-center gap-1 min-w-0">
+                            {alca && (
+                                <button
+                                    type="button"
+                                    ref={alca.ref}
+                                    {...alca.props}
+                                    disabled={alca.desabilitada}
+                                    title="Arraste para mudar a ordem"
+                                    aria-label={`Mudar a ordem da categoria ${categoria}`}
+                                    className="p-1 -ml-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 cursor-grab active:cursor-grabbing touch-none transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                                >
+                                    <GripVertical aria-hidden="true" className="w-3.5 h-3.5"/>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => toggleCat(tipoDef, categoria)}
+                                className="flex items-center gap-1.5 text-sm font-bold text-white/80 capitalize hover:text-white transition-colors"
+                                aria-expanded={catAberta}
+                            >
+                                {catAberta
+                                    ? <ChevronUp className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>
+                                    : <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>}
+                                {categoria}
+                            </button>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                                onClick={() => handleAddSubcategoria(categoria, tipoDef)}
+                                title="Adicionar subcategoria"
+                                className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
+                            >
+                                <Plus className="w-3.5 h-3.5"/>
+                            </button>
+                        </div>
+                    </div>
+                    {catAberta && subcontas.map(cat => (
+                        <div key={cat.id}
+                             className="p-3 bg-white/5 rounded-lg border border-white/5 flex justify-between items-center hover:bg-white/10 transition-colors group">
+                            <span className="flex items-center gap-2 min-w-0 pl-4">
+                                {cat.subcategoria?.trim() ? (
+                                    // Nome inteiro (até 100 caracteres): quebra linha em vez de cortar.
+                                    <span
+                                        className="text-sm font-medium text-white capitalize min-w-0 break-words [overflow-wrap:anywhere]"
+                                        title={cat.subcategoria.trim()}>
+                                        {cat.subcategoria.trim()}
+                                    </span>
+                                ) : (
+                                    <span className="text-sm italic text-muted-foreground">
+                                        Sem subcategoria
+                                    </span>
+                                )}
+                                {cat.grupo_dre && ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre] && (
+                                    <span
+                                        className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-muted-foreground"
+                                        title="Linha da DRE">
+                                        DRE: {ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre]}
+                                    </span>
+                                )}
+                            </span>
+                            {/* Com mouse: aparecem no hover/foco. Toque (sem hover): sempre visíveis. */}
+                            <div
+                                className="flex gap-2 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
+                                <BotaoEditar onClick={() => handleEdit(cat)}/>
+                                <BotaoExcluir onClick={() => handleDelete(cat)}/>
+                            </div>
+                        </div>
+                    ))}
+                </>
+            );
+        };
 
         return (
             <div className={`glass-panel rounded-2xl overflow-hidden ${colorConfig.border}`}>
@@ -546,63 +794,51 @@ export default function PlanoContas() {
                             {busca ? 'Nenhum resultado para os filtros aplicados.' : 'Nenhuma categoria cadastrada'}
                         </div>
                     ) : (
-                        groupedEntries.map(([categoria, subcontas]) => {
-                            const catAberta = isCatAberta(tipoDef, categoria);
-                            return (
-                            <div key={categoria} className="space-y-1">
-                                <div
-                                    className="flex items-center justify-between pl-2 mb-2 border-l-2 border-white/20 group/cat">
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleCat(tipoDef, categoria)}
-                                        className="flex items-center gap-1.5 text-sm font-bold text-white/80 capitalize hover:text-white transition-colors"
-                                        aria-expanded={catAberta}
+                        reordenavel ? (
+                        <DndContext
+                            sensors={sensores}
+                            collisionDetection={colisaoCategorias}
+                            measuring={MEDICAO_CATEGORIAS}
+                            autoScroll={ROLAGEM_CATEGORIAS}
+                            accessibility={acessibilidadeCategorias(idsCategorias, nomesCategorias)}
+                            onDragStart={(e: DragStartEvent) => setArrastando({tipo: tipoDef, id: String(e.active.id)})}
+                            onDragCancel={() => setArrastando(null)}
+                            onDragEnd={(e) => handleSoltarCategoria(tipoDef, categoriasNaOrdem, e)}
+                        >
+                            <SortableContext items={idsCategorias} strategy={verticalListSortingStrategy}>
+                                {groupedEntries.map(([categoria, subcontas]) => (
+                                    <CategoriaOrdenavel
+                                        key={categoria}
+                                        id={normalizarNome(categoria)}
+                                        desabilitada={ordemMutation.isPending}
                                     >
-                                        {catAberta
-                                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>
-                                            : <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>}
-                                        {categoria}
-                                    </button>
-                                    <button
-                                        onClick={() => handleAddSubcategoria(categoria, tipoDef)}
-                                        title="Adicionar subcategoria"
-                                        className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
-                                    >
-                                        <Plus className="w-3.5 h-3.5"/>
-                                    </button>
-                                </div>
-                                {catAberta && subcontas.map(cat => (
-                                    <div key={cat.id}
-                                         className="p-3 bg-white/5 rounded-lg border border-white/5 flex justify-between items-center hover:bg-white/10 transition-colors group">
-                                        <span className="flex items-center gap-2 min-w-0 pl-4">
-                                            {cat.subcategoria?.trim() ? (
-                                                <span className="text-sm font-medium text-white capitalize truncate max-w-[200px]">
-                                                    {cat.subcategoria.trim()}
-                                                </span>
-                                            ) : (
-                                                <span className="text-sm italic text-muted-foreground truncate max-w-[200px]">
-                                                    Sem subcategoria
-                                                </span>
-                                            )}
-                                            {cat.grupo_dre && ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre] && (
-                                                <span
-                                                    className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-muted-foreground"
-                                                    title="Linha da DRE">
-                                                    DRE: {ROTULO_CURTO_GRUPO_DRE[cat.grupo_dre]}
-                                                </span>
-                                            )}
-                                        </span>
-                                        {/* Com mouse: aparecem no hover/foco. Toque (sem hover): sempre visíveis. */}
-                                        <div
-                                            className="flex gap-2 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
-                                            <BotaoEditar onClick={() => handleEdit(cat)}/>
-                                            <BotaoExcluir onClick={() => handleDelete(cat)}/>
-                                        </div>
-                                    </div>
+                                        {(alca) => renderCategoria(categoria, subcontas, alca)}
+                                    </CategoriaOrdenavel>
                                 ))}
+                            </SortableContext>
+                            {/* Prévia que segue o ponteiro; portal para não ser cortada pelo painel. */}
+                            {createPortal(
+                                <DragOverlay dropAnimation={null}>
+                                    {emArraste ? (
+                                        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#1a1c23] border border-primary/50 shadow-2xl shadow-black/50 cursor-grabbing">
+                                            <GripVertical aria-hidden="true" className="w-3.5 h-3.5 text-primary"/>
+                                            <span className="text-sm font-bold text-white capitalize">{emArraste[0]}</span>
+                                            <span className="text-xs text-muted-foreground">
+                                                {emArraste[1].length} {emArraste[1].length === 1 ? 'subcategoria' : 'subcategorias'}
+                                            </span>
+                                        </div>
+                                    ) : null}
+                                </DragOverlay>,
+                                document.body,
+                            )}
+                        </DndContext>
+                        ) : (
+                        groupedEntries.map(([categoria, subcontas]) => (
+                            <div key={categoria} className="space-y-1">
+                                {renderCategoria(categoria, subcontas, null)}
                             </div>
-                            );
-                        })
+                        ))
+                        )
                     )}
 
                     <button onClick={() => handleCreate(tipoDef)}
@@ -621,7 +857,7 @@ export default function PlanoContas() {
 
             <PageHeader
                 title="Plano de Contas"
-                description="Estrutura hierárquica de categorias financeiras para receitas, custos e despesas"
+                description="Estrutura hierárquica de categorias financeiras para receitas e despesas"
                 actions={
                     <button onClick={() => handleCreate()}
                             className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl text-sm font-medium transition-all shadow-lg shadow-primary/25">
@@ -664,7 +900,7 @@ export default function PlanoContas() {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {tipoVisivel('receita') && renderSection('Receitas (+)', '1.0', {
                     border: 'border-teal-500/20',
                     bg: 'bg-teal-500/20',
@@ -674,16 +910,7 @@ export default function PlanoContas() {
                     textBadge: 'text-teal-300'
                 }, receitas, 'receita')}
 
-                {tipoVisivel('custo') && renderSection('Custos (-)', '2.0', {
-                    border: 'border-blue-500/20',
-                    bg: 'bg-blue-500/20',
-                    borderHeader: 'border-blue-500/30',
-                    text: 'text-blue-400',
-                    bgBadge: 'bg-blue-500/20',
-                    textBadge: 'text-blue-300'
-                }, custos, 'custo')}
-
-                {tipoVisivel('despesa') && renderSection('Despesas (-)', '3.0', {
+                {tipoVisivel('despesa') && renderSection('Despesas (-)', '2.0', {
                     border: 'border-orange-500/20',
                     bg: 'bg-orange-500/20',
                     borderHeader: 'border-orange-500/30',

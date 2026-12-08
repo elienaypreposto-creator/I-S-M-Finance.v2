@@ -1,3 +1,4 @@
+import {randomUUID} from "node:crypto";
 import {and, count, desc, eq, sql, type SQL} from "drizzle-orm";
 import {db} from "@workspace/db";
 import {
@@ -21,6 +22,7 @@ import {
     type UpdateLancamentoBody,
 } from "./schemas";
 import {montarWhereLancamentos} from "./lancamentos.filtros";
+import {gerarOcorrencias, type PedidoRecorrencia} from "./recorrencia";
 import {MSG_REABRIR_CONCILIADO, statusNaCriacao, type StatusManual} from "./status-manual";
 import {hojeIsoLocal} from "../../../utils/date-civil";
 import {fromCents, toCents} from "../../../utils/money";
@@ -110,6 +112,7 @@ async function buscarItens(where: SQL, limit: number, offset: number) {
             centro_custo_nome: centrosCustosTable.nome,
             parcela_atual: lancamentosTable.parcela_atual,
             total_parcelas: lancamentosTable.total_parcelas,
+            recorrencia_id: lancamentosTable.recorrencia_id,
             riscos: lancamentosTable.riscos,
             dados_pagamento: lancamentosTable.dados_pagamento,
             created_at: lancamentosTable.created_at,
@@ -176,6 +179,65 @@ async function resumir(where: SQL) {
     };
 }
 
+type NovoLancamento = typeof lancamentosTable.$inferInsert;
+
+/**
+ * Valida as referências (todas da empresa da sessão), completa departamento e
+ * centro de custo pelo parceiro e monta a linha do INSERT. Usado pela criação
+ * simples e por cada ocorrência da recorrência.
+ */
+async function montarNovoLancamento(
+    empresaId: number,
+    payload: CreateLancamentoBody,
+    criadoPor: number | null,
+): Promise<NovoLancamento> {
+    await assertRefsDaEmpresa(empresaId, {
+        conta_id: payload.conta_id,
+        parceiro_id: payload.parceiro_id,
+        plano_conta_id: payload.plano_conta_id,
+        departamento_id: payload.departamento_id,
+        centro_custo_id: payload.centro_custo_id,
+    });
+    const autoFill = await resolveDepartamentoCentroByParceiro(empresaId, payload.parceiro_id);
+    const departamentoFinal = payload.departamento_id ?? autoFill.departamento_id;
+    const centroCustoFinal = payload.centro_custo_id ?? autoFill.centro_custo_id;
+
+    return withEmpresaId(
+        {
+            tipo: payload.tipo,
+            vencimento: payload.vencimento,
+            competencia: payload.competencia ?? null,
+            conta_id: payload.conta_id ?? null,
+            parceiro_id: payload.parceiro_id ?? null,
+            descricao: payload.descricao ?? null,
+            tipo_documento: payload.tipo_documento ?? null,
+            numero_documento: payload.numero_documento ?? null,
+            observacao: payload.observacao ?? null,
+            valor: payload.valor,
+            desconto: payload.desconto ?? "0",
+            juros: payload.juros ?? "0",
+            retencao_ir: payload.retencao_ir ?? "0",
+            retencao_pis: payload.retencao_pis ?? "0",
+            retencao_cofins: payload.retencao_cofins ?? "0",
+            retencao_csll: payload.retencao_csll ?? "0",
+            retencao_inss: payload.retencao_inss ?? "0",
+            retencao_iss: payload.retencao_iss ?? "0",
+            // Quitação só pela conciliação/transferência (ver status-manual.ts).
+            status: statusNaCriacao(payload.status, payload.vencimento, hojeIsoLocal()),
+            plano_conta_id: payload.plano_conta_id ?? null,
+            departamento_id: departamentoFinal ?? null,
+            centro_custo_id: centroCustoFinal ?? null,
+            parcela_atual: payload.parcela_atual ?? 1,
+            total_parcelas: payload.total_parcelas ?? 1,
+            riscos: payload.riscos ?? [],
+            forma_pagamento: payload.forma_pagamento ?? null,
+            dados_pagamento: (payload.dados_pagamento ?? null) as NovoLancamento["dados_pagamento"],
+            criado_por: criadoPor,
+        },
+        empresaId,
+    );
+}
+
 export const lancamentosService = {
     async list(empresaId: number, query: ListLancamentosQuery) {
         const {page, limit, ...filtros} = query;
@@ -215,58 +277,43 @@ export const lancamentosService = {
 
     /** `criadoPor`: usuário da sessão (null em chamada por token de API). */
     async create(empresaId: number, payload: CreateLancamentoBody, criadoPor: number | null = null) {
-        await assertRefsDaEmpresa(empresaId, {
-            conta_id: payload.conta_id,
-            parceiro_id: payload.parceiro_id,
-            plano_conta_id: payload.plano_conta_id,
-            departamento_id: payload.departamento_id,
-            centro_custo_id: payload.centro_custo_id,
-        });
-        const autoFill = await resolveDepartamentoCentroByParceiro(empresaId, payload.parceiro_id);
-        const departamentoFinal = payload.departamento_id ?? autoFill.departamento_id;
-        const centroCustoFinal = payload.centro_custo_id ?? autoFill.centro_custo_id;
-
-        const [item] = await db
-            .insert(lancamentosTable)
-            .values(
-                withEmpresaId(
-                    {
-                        tipo: payload.tipo,
-                        vencimento: payload.vencimento,
-                        competencia: payload.competencia ?? null,
-                        conta_id: payload.conta_id ?? null,
-                        parceiro_id: payload.parceiro_id ?? null,
-                        descricao: payload.descricao ?? null,
-                        tipo_documento: payload.tipo_documento ?? null,
-                        numero_documento: payload.numero_documento ?? null,
-                        observacao: payload.observacao ?? null,
-                        valor: payload.valor,
-                        desconto: payload.desconto ?? "0",
-                        juros: payload.juros ?? "0",
-                        retencao_ir: payload.retencao_ir ?? "0",
-                        retencao_pis: payload.retencao_pis ?? "0",
-                        retencao_cofins: payload.retencao_cofins ?? "0",
-                        retencao_csll: payload.retencao_csll ?? "0",
-                        retencao_inss: payload.retencao_inss ?? "0",
-                        retencao_iss: payload.retencao_iss ?? "0",
-                        // Quitação só pela conciliação/transferência (ver status-manual.ts).
-                        status: statusNaCriacao(payload.status, payload.vencimento, hojeIsoLocal()),
-                        plano_conta_id: payload.plano_conta_id ?? null,
-                        departamento_id: departamentoFinal ?? null,
-                        centro_custo_id: centroCustoFinal ?? null,
-                        parcela_atual: payload.parcela_atual ?? 1,
-                        total_parcelas: payload.total_parcelas ?? 1,
-                        riscos: payload.riscos ?? [],
-                        forma_pagamento: payload.forma_pagamento ?? null,
-                        dados_pagamento: (payload.dados_pagamento ?? null) as typeof lancamentosTable.$inferInsert.dados_pagamento,
-                        criado_por: criadoPor,
-                    },
-                    empresaId,
-                ),
-            )
-            .returning();
-
+        const novo = await montarNovoLancamento(empresaId, payload, criadoPor);
+        const [item] = await db.insert(lancamentosTable).values(novo).returning();
         return item;
+    },
+
+    /**
+     * Cria todas as ocorrências de uma recorrência num INSERT só (tudo ou nada),
+     * com o mesmo `recorrencia_id` e parcela 1/N..N/N. Cada uma é um lançamento
+     * normal: mesmas validações da criação simples e status aberto pelo próprio
+     * vencimento (nunca quitado).
+     */
+    async createRecorrente(
+        empresaId: number,
+        payload: CreateLancamentoBody,
+        recorrencia: PedidoRecorrencia,
+        criadoPor: number | null = null,
+    ) {
+        const geradas = gerarOcorrencias(payload.vencimento, payload.competencia, recorrencia);
+        if (!geradas.ok) {
+            throw new AppError(400, "VALIDATION_ERROR", geradas.mensagem);
+        }
+        const base = await montarNovoLancamento(empresaId, payload, criadoPor);
+        const recorrenciaId = randomUUID();
+        const hoje = hojeIsoLocal();
+        const linhas: NovoLancamento[] = geradas.ocorrencias.map((o) => ({
+            ...base,
+            vencimento: o.vencimento,
+            competencia: o.competencia,
+            status: statusNaCriacao(undefined, o.vencimento, hoje),
+            parcela_atual: o.parcela_atual,
+            total_parcelas: o.total_parcelas,
+            recorrencia_id: recorrenciaId,
+        }));
+
+        const itens = await db.insert(lancamentosTable).values(linhas).returning();
+        itens.sort((a, b) => (a.parcela_atual ?? 0) - (b.parcela_atual ?? 0));
+        return {criados: itens.length, recorrencia_id: recorrenciaId, lancamentos: itens};
     },
 
     async getById(empresaId: number, id: number) {

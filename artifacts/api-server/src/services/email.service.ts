@@ -10,6 +10,7 @@
  */
 
 import nodemailer from "nodemailer";
+import {PASSWORD_MIN_LENGTH} from "../utils/password-policy";
 
 function createTransporter() {
     const host = process.env.SMTP_HOST;
@@ -308,7 +309,7 @@ export async function sendLegacyPasswordNoticeEmail(
         </a>
         <p style="color:#666;font-size:13px">
           O link vale por 24 horas. Se expirar, use <em>Esqueci minha senha</em> na tela de login.<br>
-          Use 12 caracteres ou mais — uma frase longa é melhor que uma senha com símbolos.
+          Use ${PASSWORD_MIN_LENGTH} caracteres ou mais — uma frase longa é melhor que uma senha com símbolos.
         </p>
       </div>`,
     });

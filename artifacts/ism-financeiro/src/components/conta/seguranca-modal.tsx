@@ -244,7 +244,10 @@ export function SegurancaModal({onClose}: { onClose: () => void }) {
                             id={atualId}
                             label="Senha atual"
                             value={atual}
-                            onChange={setAtual}
+                            onChange={(v) => {
+                                setAtual(v);
+                                setErroAtual(null);
+                            }}
                             autoComplete="current-password"
                             erro={erroAtual}
                             erroId={erroAtualId}
@@ -253,7 +256,10 @@ export function SegurancaModal({onClose}: { onClose: () => void }) {
                             id={novaId}
                             label="Nova senha"
                             value={nova}
-                            onChange={setNova}
+                            onChange={(v) => {
+                                setNova(v);
+                                setErroNova(null);
+                            }}
                             autoComplete="new-password"
                             erro={erroNova}
                             erroId={erroNovaId}
@@ -266,7 +272,10 @@ export function SegurancaModal({onClose}: { onClose: () => void }) {
                             id={confId}
                             label="Confirmar nova senha"
                             value={confirma}
-                            onChange={setConfirma}
+                            onChange={(v) => {
+                                setConfirma(v);
+                                setErroConf(null);
+                            }}
                             autoComplete="new-password"
                             erro={erroConf}
                             erroId={erroConfId}

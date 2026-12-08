@@ -2,12 +2,15 @@ import {useMemo, useState} from "react";
 import {Search} from "lucide-react";
 import {Popover, PopoverContent, PopoverTrigger} from "@/components/ui/popover";
 import {cn} from "@/lib/utils";
+import {ordenarPlanoContas} from "@/lib/plano-contas-regras";
 
 export type PlanoContaOption = {
     id: number;
     tipo?: string;
     categoria: string;
     subcategoria: string | null;
+    /** Ordem manual da categoria (tela Plano de Contas). */
+    ordem_categoria?: number | null;
 };
 
 export function normalizePlanoSearch(s: string): string {
@@ -41,14 +44,17 @@ export function filterPlanoContas(
     });
 }
 
-function groupPlanoContasPorCategoria(itens: PlanoContaOption[]): { categoria: string; itens: PlanoContaOption[] }[] {
-    const map = new Map<string, PlanoContaOption[]>();
-    for (const item of itens) {
-        const lista = map.get(item.categoria) ?? [];
-        lista.push(item);
-        map.set(item.categoria, lista);
+/** Grupos na ordem do Plano de Contas: categorias na ordem manual, subcategorias em ordem alfabética. */
+export function groupPlanoContasPorCategoria(itens: PlanoContaOption[]): { categoria: string; itens: PlanoContaOption[] }[] {
+    // Chave com o tipo: "34343" de receita e de despesa são grupos diferentes, cada um no seu lugar.
+    const map = new Map<string, { categoria: string; itens: PlanoContaOption[] }>();
+    for (const item of ordenarPlanoContas(itens)) {
+        const chave = `${(item.tipo ?? "").toLowerCase()}|${item.categoria}`;
+        const grupo = map.get(chave) ?? {categoria: item.categoria, itens: []};
+        grupo.itens.push(item);
+        map.set(chave, grupo);
     }
-    return Array.from(map.entries()).map(([categoria, grupoItens]) => ({categoria, itens: grupoItens}));
+    return Array.from(map.values());
 }
 
 type PlanoContaComboboxProps = {

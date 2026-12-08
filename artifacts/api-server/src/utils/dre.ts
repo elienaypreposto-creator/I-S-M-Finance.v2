@@ -2,8 +2,10 @@
  * Linhas da DRE gerencial.
  *
  * Cada conta do plano diz em que linha entra (`plano_contas.grupo_dre`). Sem grupo
- * explícito, vale o tipo da conta (receita, custo, despesa). Sem plano, vale a
+ * explícito, vale o tipo da conta (receita ou despesa). Sem plano, vale a
  * natureza do título: entrada é receita, saída é despesa.
+ * Não há linha de custo: a plataforma só tem Receitas e Despesas (migration 0039).
+ * Um "custo" que ainda chegue (grupo ou tipo de cadastro antigo) soma em despesa.
  * "fora" = movimento que não é resultado (empréstimo, aporte, investimento,
  * retenção de terceiros repassada) e não entra na DRE.
  */
@@ -25,7 +27,7 @@ export function sqlValorDreCaixa(retencoes: SQL): SQL {
     return sql`COALESCE(${lancamentosTable.valor_quitado}, ${lancamentosTable.valor}) + ${retencoes}`;
 }
 
-export const GRUPOS_DRE = ["receita", "deducao", "custo", "despesa", "fora"] as const;
+export const GRUPOS_DRE = ["receita", "deducao", "despesa", "fora"] as const;
 export type GrupoDre = (typeof GRUPOS_DRE)[number];
 
 const ehGrupoDre = (v: unknown): v is GrupoDre =>
@@ -37,14 +39,16 @@ export function grupoDreDoLancamento(args: {
     tipoPlano?: string | null;
 }): GrupoDre {
     if (ehGrupoDre(args.grupoDre)) return args.grupoDre;
+    if (args.grupoDre === "custo") return "despesa";
     const tipoPlano = (args.tipoPlano ?? "").toLowerCase();
-    if (tipoPlano === "receita" || tipoPlano === "custo" || tipoPlano === "despesa") return tipoPlano;
+    if (tipoPlano === "receita" || tipoPlano === "despesa") return tipoPlano;
+    if (tipoPlano === "custo") return "despesa";
     return args.tipoLancamento === "CR" ? "receita" : "despesa";
 }
 
 /**
  * Valor que o título soma na sua linha (positivo = aumenta a linha).
- * Receita cresce com entradas; deduções, custos e despesas crescem com saídas.
+ * Receita cresce com entradas; deduções e despesas crescem com saídas.
  * Movimento no sentido contrário (devolução de venda, estorno de despesa) abate.
  */
 export function valorNaLinhaDreCents(grupo: GrupoDre, tipoLancamento: string, cents: number): number {

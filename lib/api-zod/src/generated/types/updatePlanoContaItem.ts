@@ -8,6 +8,7 @@
 
 export interface UpdatePlanoContaItem {
   categoria?: string;
+  /** @maxLength 100 */
   subcategoria?: string;
   ativo?: boolean;
 }

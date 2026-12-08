@@ -58,6 +58,12 @@ describe("resumirCadastroMetas — filtro de mês", () => {
         meta(3, 3, "200.00"),
     ];
 
+    it("sem custo: plano de tipo \"custo\" (cadastro antigo) soma nas despesas", () => {
+        const r = resumirCadastroMetas([meta(2, 1, "300.00"), meta(3, 1, "200.00")], planos, TODOS);
+        assert.equal(r.saidas, 500);
+        assert.equal(r.resultado, -500);
+    });
+
     it("sem filtro (todos os meses) soma o ano", () => {
         const r = resumirCadastroMetas(metas, planos, TODOS);
         assert.equal(r.receitas, 3000);
@@ -143,6 +149,6 @@ describe("rótulos", () => {
         assert.equal(receita, "Serviços / Consultoria (receita)");
         assert.equal(despesa, "Serviços / Consultoria (despesa)");
         assert.notEqual(rotuloCelulaMeta(receita, 1, 2026, null), rotuloCelulaMeta(despesa, 1, 2026, null));
-        assert.equal(rotuloLinhaMeta("Aluguel", null, "custo"), "Aluguel (custo)");
+        assert.equal(rotuloLinhaMeta("Aluguel", null, "custo"), "Aluguel (despesa)");
     });
 });

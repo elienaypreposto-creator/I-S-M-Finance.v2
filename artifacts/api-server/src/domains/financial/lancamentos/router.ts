@@ -64,7 +64,14 @@ router.post(
     asyncHandler(async (req, res) => {
         // Quem criou: o mesmo usuário que a auditoria registra (token de API fica null).
         const {usuario_id} = identidadeAuditoria(req);
-        const item = await lancamentosService.create(requireTenant(req).empresaId, req.body as CreateLancamentoBody, usuario_id);
+        const {recorrencia, ...body} = req.body as CreateLancamentoBody;
+        const empresaId = requireTenant(req).empresaId;
+        // Recorrente: cria todas as ocorrências e responde { criados, recorrencia_id, lancamentos }.
+        if (recorrencia) {
+            const result = await lancamentosService.createRecorrente(empresaId, body, recorrencia, usuario_id);
+            return successResponse(res, result, null, 201);
+        }
+        const item = await lancamentosService.create(empresaId, body, usuario_id);
         return successResponse(res, item, null, 201);
     }),
 );

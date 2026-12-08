@@ -2,16 +2,17 @@
  * Orçado × Realizado × % do Relatório de Metas, por categoria e por período
  * (lógica pura, sem React). Soma sempre em centavos para não acumular erro de float.
  *
- * Receitas e despesas (custos + despesas) nunca se somam: cada grupo tem o seu
- * orçado, realizado e %, e o resultado é receitas − despesas. Uma categoria do
- * plano com contas de tipos diferentes (ex.: "34343" com uma conta de receita e
- * outra de custo) vira uma linha por tipo, cada uma no seu grupo.
+ * Receitas e despesas nunca se somam: cada grupo tem o seu orçado, realizado e %,
+ * e o resultado é receitas − despesas. Uma categoria do plano com contas de tipos
+ * diferentes (ex.: "34343" com uma conta de receita e outra de despesa) vira uma
+ * linha por tipo, cada uma no seu grupo. Não há custo: tipo "custo" de cadastro
+ * antigo conta como despesa.
  */
 import type {Periodo} from "./periodo-metas";
 
 /** Tipo da conta do plano (plano_contas.tipo). */
-export type TipoCategoria = "receita" | "custo" | "despesa";
-/** Grupo do relatório: custos e despesas ficam juntos em "despesas". */
+export type TipoCategoria = "receita" | "despesa";
+/** Grupo do relatório: receitas ou despesas. */
 export type GrupoMeta = "receitas" | "despesas";
 
 export type ItemMetaResumo = {
@@ -19,6 +20,8 @@ export type ItemMetaResumo = {
     /** Tipo da conta do plano; ausente ou desconhecido conta como despesa. */
     tipo?: string | null;
     subcategoria?: string | null;
+    /** Posição da categoria no Plano de Contas (ordem manual); ausente vai para o fim. */
+    ordem_categoria?: number | null;
     mes: number;
     valor_projetado: number;
     valor_realizado: number | null;
@@ -39,6 +42,8 @@ export type LinhaCategoriaMeta = {
     grupo: GrupoMeta;
     /** Subcategorias (contas do plano) que somaram nesta linha, em ordem alfabética. */
     subcategorias: string[];
+    /** Posição da categoria no Plano de Contas (a menor das contas da linha); null = sem posição. */
+    ordemCategoria: number | null;
     /** Tem orçado no recorte selecionado. Sem orçado a linha vai para "Sem meta". */
     comMeta: boolean;
     /** Outra linha tem nome igual ou parecido (maiúsculas/acentos): mostrar tipo/caminho. */
@@ -75,9 +80,10 @@ export type ResumoMetas = {
 
 export const SEM_CATEGORIA = "Sem categoria";
 
+const collatorMetas = new Intl.Collator("pt-BR", {sensitivity: "base"});
+
 export const ROTULO_TIPO: Record<TipoCategoria, string> = {
     receita: "Receita",
-    custo: "Custo",
     despesa: "Despesa",
 };
 
@@ -92,7 +98,7 @@ export function toCents(v: number | null | undefined): number {
 
 export function normalizarTipo(tipo: string | null | undefined): TipoCategoria {
     const t = (tipo ?? "").trim().toLowerCase();
-    return t === "receita" || t === "custo" ? t : "despesa";
+    return t === "receita" ? "receita" : "despesa";
 }
 
 export function grupoDoTipo(tipo: TipoCategoria): GrupoMeta {
@@ -168,8 +174,6 @@ function valoresZerados(v: ValoresMeta): boolean {
     return v.orcadoCents === 0 && v.realizadoCents === 0 && v.jurosCents === 0;
 }
 
-const ORDEM_TIPO: Record<TipoCategoria, number> = {receita: 0, custo: 1, despesa: 2};
-
 /**
  * Agrupa os itens da API por tipo + categoria e por período. Itens de meses fora
  * dos períodos recebidos são ignorados. Linhas em ordem alfabética dentro do grupo.
@@ -196,6 +200,7 @@ export function resumirMetas(itens: ItemMetaResumo[], periodos: Periodo[]): Resu
                     tipo,
                     grupo: grupoDoTipo(tipo),
                     subcategorias: [],
+                    ordemCategoria: null,
                     comMeta: false,
                     nomeParecido: false,
                     porPeriodo: periodos.map(zerado),
@@ -206,6 +211,10 @@ export function resumirMetas(itens: ItemMetaResumo[], periodos: Periodo[]): Resu
             porChave.set(chave, acc);
         }
         if (item.subcategoria) acc.subs.add(item.subcategoria);
+        if (item.ordem_categoria != null) {
+            const atual = acc.linha.ordemCategoria;
+            acc.linha.ordemCategoria = atual == null ? item.ordem_categoria : Math.min(atual, item.ordem_categoria);
+        }
         somarItem(acc.linha.porPeriodo[idx], item);
         somarItem(acc.linha.total, item);
     }
@@ -219,15 +228,16 @@ export function resumirMetas(itens: ItemMetaResumo[], periodos: Periodo[]): Resu
     const linhas: LinhaCategoriaMeta[] = [...porChave.values()]
         .map(({linha, subs}) => ({
             ...linha,
-            subcategorias: [...subs].sort((a, b) => a.localeCompare(b, "pt-BR")),
+            subcategorias: [...subs].sort((a, b) => collatorMetas.compare(a, b)),
             comMeta: linha.total.orcadoCents > 0,
             nomeParecido: (contagemNomes.get(nomeComparavel(linha.categoria)) ?? 0) > 1,
         }))
-        // Receitas antes; dentro do grupo, ordem alfabética (custo antes de despesa no empate).
+        // Receitas antes; dentro do grupo, a ordem do Plano de Contas (sem posição no fim,
+        // empate pelo nome).
         .sort((a, b) =>
             (a.grupo === b.grupo ? 0 : a.grupo === "receitas" ? -1 : 1) ||
-            a.categoria.localeCompare(b.categoria, "pt-BR", {sensitivity: "base"}) ||
-            ORDEM_TIPO[a.tipo] - ORDEM_TIPO[b.tipo],
+            (a.ordemCategoria ?? Number.MAX_SAFE_INTEGER) - (b.ordemCategoria ?? Number.MAX_SAFE_INTEGER) ||
+            collatorMetas.compare(a.categoria, b.categoria),
         );
 
     const receitas = montarBloco("receitas", linhas, periodos.length);

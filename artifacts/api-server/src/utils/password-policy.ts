@@ -1,7 +1,8 @@
 /**
  * Política de senha (NIST SP 800-63B: comprimento > composição).
  *
- * - mínimo 12 caracteres, sem exigir maiúscula/número/símbolo
+ * - mínimo 8 caracteres (o piso do NIST para senha escolhida pelo usuário), sem exigir
+ *   maiúscula/número/símbolo; o medidor da tela incentiva frases mais longas
  * - máximo: 128 caracteres E 72 bytes UTF-8 (bcrypt ignora o que passar de 72 bytes;
  *   aceitar mais que isso seria prometer uma senha que o hash não protege)
  * - não pode conter o e-mail nem o nome do usuário
@@ -23,7 +24,7 @@ import crypto from "node:crypto";
  */
 export const SENHA_RESET_REQUIRED = "RESET_REQUIRED";
 
-export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 export const PASSWORD_MAX_BYTES = 72; // limite real do bcrypt
 

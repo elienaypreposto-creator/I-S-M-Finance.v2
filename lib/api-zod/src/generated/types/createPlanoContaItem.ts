@@ -10,6 +10,7 @@ import type { CreatePlanoContaItemTipo } from "./createPlanoContaItemTipo";
 export interface CreatePlanoContaItem {
   tipo: CreatePlanoContaItemTipo;
   categoria: string;
+  /** @maxLength 100 */
   subcategoria?: string;
   codigo?: string;
 }

@@ -338,7 +338,6 @@ export type PlanoContaItemTipo =
 
 export const PlanoContaItemTipo = {
   receita: "receita",
-  custo: "custo",
   despesa: "despesa",
 } as const;
 
@@ -356,19 +355,20 @@ export type CreatePlanoContaItemTipo =
 
 export const CreatePlanoContaItemTipo = {
   receita: "receita",
-  custo: "custo",
   despesa: "despesa",
 } as const;
 
 export interface CreatePlanoContaItem {
   tipo: CreatePlanoContaItemTipo;
   categoria: string;
+  /** @maxLength 100 */
   subcategoria?: string;
   codigo?: string;
 }
 
 export interface UpdatePlanoContaItem {
   categoria?: string;
+  /** @maxLength 100 */
   subcategoria?: string;
   ativo?: boolean;
 }
