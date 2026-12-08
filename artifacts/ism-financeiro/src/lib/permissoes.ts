@@ -34,6 +34,7 @@ export const PERM = {
     PARCEIROS_LISTAR: "financeiro:parceiros:listar",
     CONTAS_BANCARIAS_LISTAR: "configuracoes:contas-bancarias:listar",
     PLANO_CONTAS_LISTAR: "configuracoes:plano-contas:listar",
+    PLANO_CONTAS_EDITAR: "configuracoes:plano-contas:editar",
     METAS_LISTAR: "financeiro:metas:listar",
     METAS_EDITAR: "financeiro:metas:editar",
 } as const;

@@ -370,7 +370,8 @@ router.get("/filiais", withScope("v1:filiais:ler"), async (req, res) => {
 });
 
 /**
- * Plano de contas
+ * Plano de contas, na mesma ordem da tela: tipo (receitas, despesas), ordem manual
+ * da categoria e subcategorias em ordem alfabética.
  */
 router.get("/planoContas", withScope("v1:planoContas:ler"), async (req, res) => {
     try {
@@ -381,8 +382,11 @@ router.get("/planoContas", withScope("v1:planoContas:ler"), async (req, res) => 
             .from(planoContasTable)
             .where(tenantScope(planoContasTable, empresaId))
             .orderBy(
-                planoContasTable.categoria,
-                planoContasTable.subcategoria,
+                sql`CASE ${planoContasTable.tipo} WHEN 'receita' THEN 0 WHEN 'despesa' THEN 1 ELSE 2 END`,
+                planoContasTable.ordem_categoria,
+                sql`lower(${planoContasTable.categoria})`,
+                sql`lower(${planoContasTable.subcategoria}) NULLS FIRST`,
+                planoContasTable.id,
             );
 
         return successResponse(res, items);
@@ -415,7 +419,11 @@ router.get(
                 .from(planoContasTable)
                 .where(tenantScope(planoContasTable, empresaId))
                 .groupBy(planoContasTable.categoria)
-                .orderBy(planoContasTable.categoria);
+                // Ordem do Plano de Contas: a categoria fica onde aparece primeiro (receitas antes).
+                .orderBy(
+                    sql`min((CASE ${planoContasTable.tipo} WHEN 'receita' THEN 0 WHEN 'despesa' THEN 1 ELSE 2 END)::bigint * 1000000000 + ${planoContasTable.ordem_categoria})`,
+                    planoContasTable.categoria,
+                );
 
             return successResponse(
                 res,

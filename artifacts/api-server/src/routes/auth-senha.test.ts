@@ -248,7 +248,7 @@ describe("ISMF-27: senha só bcrypt, endpoint de migração removido, reset com 
         const resetToken = extrairResetToken(mensagem);
         assert.ok(resetToken, "token de reset não encontrado no e-mail");
 
-        const fraca = await post("/auth/reset-password", {resetToken, novaSenha: "curta123"});
+        const fraca = await post("/auth/reset-password", {resetToken, novaSenha: "curta12"});
         assert.deepEqual(fraca, {status: 400, code: "WEAK_PASSWORD"});
 
         const comEmail = await post("/auth/reset-password", {resetToken, novaSenha: `x-${emailReset.split("@")[0]}-9`});

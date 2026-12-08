@@ -1,5 +1,5 @@
 import {tenantQueryKey} from "@/lib/tenant-query";
-import {useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from "react";
+import {useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from "react";
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import {
     useForm,
@@ -21,7 +21,8 @@ import {cn} from "@/lib/utils";
 import {TIPOS_DOCUMENTO_LANCAMENTO} from "@/lib/lancamento-documento";
 import {CAMPOS_RETENCAO, ROTULO_RETENCAO} from "@/lib/retencoes";
 import {nivelDosRiscos, nivelSugeridoPorVencimento, riscosParaSalvar} from "@/lib/riscos-lancamento";
-import {hojeIsoLocal} from "@/lib/datas";
+import {formatarData, hojeIsoLocal} from "@/lib/datas";
+import {FREQUENCIAS_RECORRENCIA, ROTULO_FREQUENCIA, gerarOcorrencias, previaDatas} from "@/lib/recorrencia";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {fetchApiData} from "@/lib/api-config";
 import {
@@ -47,13 +48,16 @@ import {
     pagamentoItemDefault,
     apiValorToValorBr,
     brMoneyDisplayToApiString,
+    competenciaToIso,
     ehStatusQuitacao,
+    pedidoRecorrencia,
     naturezaCombinaComTipo,
     planoContasDoTipo,
     type LancamentoApiBody,
     type LancamentoEditItem,
     type LancamentoModalFormValues,
     type PagamentoItemFormValues,
+    type RecorrenciaForm,
 } from "@/validations/lancamentos.schema";
 import {
     Plus,
@@ -411,6 +415,152 @@ function PagamentoPIXRow({index, control, setValue, removePagamento, errors}: Pa
     );
 }
 
+/** Datas que a recorrência vai gerar (vazio enquanto o pedido não fecha). */
+function datasDaRecorrencia(rec: RecorrenciaForm, vencimento: string, competencia: string | undefined): string[] {
+    if (!rec.ativa) return [];
+    const r = gerarOcorrencias(vencimento, competenciaToIso(competencia), pedidoRecorrencia(rec));
+    return r.ok ? r.ocorrencias.map((o) => o.vencimento) : [];
+}
+
+type RecorrenciaCamposProps = {
+    control: Control<LancamentoModalFormValues>;
+    rec: RecorrenciaForm;
+    datas: string[];
+    errors: FieldErrors<LancamentoModalFormValues>;
+    onAtivar: (ativa: boolean) => void;
+};
+
+/**
+ * "Recorrente" no novo lançamento: frequência, término (após N ocorrências ou
+ * numa data final, um calcula o outro) e a prévia das datas que serão criadas.
+ */
+function RecorrenciaCampos({control, rec, datas, errors, onAtivar}: RecorrenciaCamposProps) {
+    const erroQtd = errors.recorrencia?.quantidade?.message;
+    const erroFim = errors.recorrencia?.data_fim?.message;
+    const previa = previaDatas(datas);
+    return (
+        <div className={cn("rounded-[0.9em] border transition-colors", rec.ativa ? "border-primary/40 bg-primary/[0.04]" : "border-white/10 bg-white/[0.03]")}>
+            <div className="flex items-center justify-between gap-[0.8em] px-[0.95em] py-[0.7em]">
+                <div className="min-w-0">
+                    <span id="lancamento-recorrente-label" className="block text-[0.85em] font-bold text-white">Recorrente</span>
+                    <p id="lancamento-recorrente-hint" className="text-[0.75em] text-muted-foreground">
+                        Cria todos os lançamentos de uma vez, cada um com a sua parcela (1/N).
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    role="switch"
+                    id="lancamento-recorrente"
+                    aria-checked={rec.ativa}
+                    aria-labelledby="lancamento-recorrente-label"
+                    aria-describedby="lancamento-recorrente-hint"
+                    onClick={() => onAtivar(!rec.ativa)}
+                    className={cn(
+                        "relative inline-flex h-[1.9em] w-[3.4em] shrink-0 items-center rounded-full p-[0.2em] transition-colors",
+                        rec.ativa ? "bg-primary" : "bg-white/15",
+                        focusRingCls,
+                    )}>
+                    <span
+                        aria-hidden="true"
+                        className={cn(
+                            "h-[1.5em] w-[1.5em] rounded-full bg-white shadow-md transition-transform motion-reduce:transition-none",
+                            rec.ativa && "translate-x-[1.5em]",
+                        )}/>
+                </button>
+            </div>
+
+            {rec.ativa && (
+                <div className="px-[0.95em] pb-[0.9em] space-y-[0.8em]">
+                    <div className="grid grid-cols-2 gap-[0.8em]">
+                        <div className="min-w-0">
+                            <label htmlFor="lancamento-rec-frequencia" className={labelCls}>Frequência</label>
+                            <Controller name="recorrencia.frequencia" control={control} render={({field}) => (
+                                <SelectCampo
+                                    id="lancamento-rec-frequencia"
+                                    value={field.value}
+                                    onChange={field.onChange}
+                                    opcoes={FREQUENCIAS_RECORRENCIA.map((f) => ({value: f, label: ROTULO_FREQUENCIA[f]}))}
+                                />
+                            )}/>
+                        </div>
+                        <div className="min-w-0">
+                            <label htmlFor="lancamento-rec-termino" className={labelCls}>Termina</label>
+                            <Controller name="recorrencia.termino" control={control} render={({field}) => (
+                                <SelectCampo
+                                    id="lancamento-rec-termino"
+                                    value={field.value}
+                                    onChange={field.onChange}
+                                    opcoes={[
+                                        {value: "quantidade", label: "Após N ocorrências"},
+                                        {value: "data", label: "Numa data final"},
+                                    ]}
+                                />
+                            )}/>
+                        </div>
+                    </div>
+
+                    {rec.termino === "quantidade" ? (
+                        <div>
+                            <label htmlFor="lancamento-rec-quantidade" className={labelCls}>Ocorrências *</label>
+                            <Controller name="recorrencia.quantidade" control={control} render={({field}) => (
+                                <input
+                                    id="lancamento-rec-quantidade"
+                                    type="text"
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    maxLength={3}
+                                    value={field.value}
+                                    onChange={(e) => field.onChange(e.target.value.replace(/\D/g, ""))}
+                                    onBlur={field.onBlur}
+                                    name={field.name}
+                                    ref={field.ref}
+                                    aria-invalid={!!erroQtd}
+                                    aria-describedby={erroQtd ? "lancamento-rec-quantidade-erro lancamento-rec-previa" : "lancamento-rec-previa"}
+                                    className={cn(fieldCls, "tabular-nums")}
+                                    placeholder="Ex.: 12"
+                                />
+                            )}/>
+                            {erroQtd && <p id="lancamento-rec-quantidade-erro" className={errorCls}>{erroQtd}</p>}
+                        </div>
+                    ) : (
+                        <div>
+                            <label htmlFor="lancamento-rec-data-fim" className={labelCls}>Data final *</label>
+                            <Controller name="recorrencia.data_fim" control={control} render={({field}) => (
+                                <DatePicker
+                                    id="lancamento-rec-data-fim"
+                                    value={field.value ?? ""}
+                                    onChange={field.onChange}
+                                    className={fieldCls}
+                                    aria-invalid={!!erroFim}
+                                    aria-describedby={erroFim ? "lancamento-rec-data-fim-erro lancamento-rec-previa" : "lancamento-rec-previa"}
+                                />
+                            )}/>
+                            {erroFim && <p id="lancamento-rec-data-fim-erro" className={errorCls}>{erroFim}</p>}
+                        </div>
+                    )}
+
+                    <div id="lancamento-rec-previa" aria-live="polite"
+                         className="text-[0.8em] text-muted-foreground border-t border-white/[0.06] pt-[0.6em]">
+                        {datas.length > 0 ? (
+                            <>
+                                <p className="font-bold text-white">
+                                    {datas.length} lançamentos · {ROTULO_FREQUENCIA[rec.frequencia]} · até {formatarData(datas[datas.length - 1])}
+                                </p>
+                                <p className="tabular-nums mt-[0.2em]">
+                                    {previa.inicio.map((d) => formatarData(d)).join(", ")}
+                                    {previa.ultima && <>{previa.omitidas > 0 ? " … " : ", "}{formatarData(previa.ultima)}</>}
+                                </p>
+                            </>
+                        ) : (
+                            <p>Informe o vencimento e {rec.termino === "quantidade" ? "a quantidade (2 a 120)" : "a data final"} para ver as datas.</p>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 type LancamentoModalProps = {
     onClose: () => void;
     /** Chamado após salvar com sucesso. No modo de criação (sem `editItem`),
@@ -510,6 +660,24 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
     const exigirTipoDocumento = watch("exigir_tipo_documento");
     const exigirDescricao = watch("exigir_descricao");
     const isCP = tipo === "CP";
+    const competencia = watch("competencia");
+    const recorrencia = watch("recorrencia");
+    // Recorrência só no novo lançamento da tela de Lançamentos (a Conciliação cria um para vincular).
+    const podeRecorrer = !editItem && !prefill;
+    const recorrenteAtiva = podeRecorrer && recorrencia.ativa;
+    // O watch devolve o mesmo objeto (mutado) a cada mudança: as dependências são os campos.
+    const {frequencia: recFrequencia, termino: recTermino, quantidade: recQuantidade, data_fim: recDataFim} = recorrencia;
+    const datasRecorrencia = useMemo(
+        () =>
+            recorrenteAtiva
+                ? datasDaRecorrencia(
+                    {ativa: true, frequencia: recFrequencia, termino: recTermino, quantidade: recQuantidade, data_fim: recDataFim},
+                    vencimento,
+                    competencia,
+                )
+                : [],
+        [recorrenteAtiva, recFrequencia, recTermino, recQuantidade, recDataFim, vencimento, competencia],
+    );
 
     // Quitação vem da conciliação (ou da transferência): no formulário o status
     // de um título quitado é só leitura, com conta, data e valor pago.
@@ -678,7 +846,7 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
     });
 
     // Só categorias da natureza do lançamento (a receber -> receita; a pagar ->
-    // custo/despesa), mantendo a já salva e a selecionada mesmo fora do filtro.
+    // despesa), mantendo a já salva e a selecionada mesmo fora do filtro.
     const planoContaId = watch("plano_conta_id");
     const planoContasDoLancamento = planoContasDoTipo(planoContas, tipo, [
         planoContaId,
@@ -705,14 +873,15 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
 
     const mutation = useMutation({
         mutationFn: (body: LancamentoApiBody) => {
-            if (editItem) return fetchApiData<{ id: number }>(`/lancamentos/${editItem.id}`, {
+            if (editItem) return fetchApiData<{ id?: number; criados?: number }>(`/lancamentos/${editItem.id}`, {
                 method: "PUT",
                 body: JSON.stringify(body)
             });
             // AJUSTAR se a API embrulhar a resposta (ex.: { lancamento: { id } }):
             // troque para fetchApiData<{ lancamento: { id: number } }> e ajuste
             // o onSuccess abaixo (resp.lancamento.id em vez de resp.id).
-            return fetchApiData<{ id: number }>(`/lancamentos`, {method: "POST", body: JSON.stringify(body)});
+            // Com recorrência a API responde { criados, recorrencia_id, lancamentos }.
+            return fetchApiData<{ id?: number; criados?: number }>(`/lancamentos`, {method: "POST", body: JSON.stringify(body)});
         },
         onSuccess: (resp) => {
             void queryClient.invalidateQueries({queryKey: tenantQueryKey("lancamentos")});
@@ -722,8 +891,15 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
             if (editItem?.id) {
                 void queryClient.invalidateQueries({queryKey: tenantQueryKey("lancamento-edit", editItem.id)});
             }
-            toast({title: "Sucesso", description: editItem ? "Lançamento atualizado." : "Lançamento criado."});
-            onSaved(editItem ? undefined : resp);
+            toast({
+                title: "Sucesso",
+                description: editItem
+                    ? "Lançamento atualizado."
+                    : resp?.criados
+                        ? `${resp.criados} lançamentos recorrentes criados.`
+                        : "Lançamento criado.",
+            });
+            onSaved(editItem || resp?.id == null ? undefined : {id: resp.id});
         },
         onError: (e: unknown) => {
             toast({
@@ -736,10 +912,20 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
 
     // CP: grava o nível que o formulário mostra (tags marcadas ou, sem tag, o
     // rótulo do nível escolhido/sugerido). Antes o nível sugerido ia vazio.
-    const onSubmit = (values: LancamentoModalFormValues) =>
+    const onSubmit = (values: LancamentoModalFormValues) => {
+        const comRecorrencia = podeRecorrer ? values : {...values, recorrencia: {...values.recorrencia, ativa: false}};
         mutation.mutate(mapModalFormToApiBody(
-            values.tipo === "CP" ? {...values, riscos: riscosParaSalvar(values.riscos, nivelRisco, riskLevels)} : values,
+            comRecorrencia.tipo === "CP"
+                ? {...comRecorrencia, riscos: riscosParaSalvar(comRecorrencia.riscos, nivelRisco, riskLevels)}
+                : comRecorrencia,
         ));
+    };
+
+    // Recorrente nasce em aberto: "Cancelado" sai das opções e volta para Pendente.
+    const handleAtivarRecorrencia = (ativa: boolean) => {
+        setValue("recorrencia.ativa", ativa, {shouldDirty: true});
+        if (ativa && status === "cancelado") setValue("status", "pendente", {shouldDirty: true, shouldValidate: true});
+    };
 
     // Handlers de risco
 
@@ -877,6 +1063,16 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                         </div>
                                     </div>
 
+                                    {podeRecorrer && (
+                                        <RecorrenciaCampos
+                                            control={control}
+                                            rec={recorrencia}
+                                            datas={datasRecorrencia}
+                                            errors={errors}
+                                            onAtivar={handleAtivarRecorrencia}
+                                        />
+                                    )}
+
                                     {/* Cliente/Fornecedor - Combobox com busca */}
                                     <div role="group" aria-labelledby="lancamento-parceiro-label">
                                         <span id="lancamento-parceiro-label" className={labelCls}>Cliente / Fornecedor</span>
@@ -997,7 +1193,7 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                         {planoForaDoTipo && (
                                             <p className="text-[0.75em] text-yellow-300 mt-[0.3em]">
                                                 Categoria de {planoForaDoTipo.tipo} num lançamento a {tipo === "CR" ? "receber" : "pagar"}:
-                                                o normal é {tipo === "CR" ? "uma receita" : "um custo ou despesa"}.
+                                                o normal é {tipo === "CR" ? "uma receita" : "uma despesa"}.
                                             </p>
                                         )}
                                     </div>
@@ -1052,7 +1248,7 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                                             : []),
                                                         {value: "pendente", label: "Pendente"},
                                                         {value: "atrasado", label: "Atrasado"},
-                                                        {value: "cancelado", label: "Cancelado"},
+                                                        ...(recorrenteAtiva ? [] : [{value: "cancelado", label: "Cancelado"}]),
                                                     ]}
                                                 />
                                             )}
@@ -1068,7 +1264,9 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                                 ? valoresTravados
                                                     ? "Pagamento sem vínculo de extrato: tipo, valor, desconto, juros e retenções ficam só leitura. Voltar para Pendente tira o pagamento do saldo da conta e libera a edição."
                                                     : "Pagamento sem vínculo de extrato: voltar para Pendente tira o pagamento do saldo da conta."
-                                                : `${tipo === "CR" ? "Recebido" : "Pago"} é marcado na Conciliação bancária, ao vincular o título ao extrato.`}
+                                                : recorrenteAtiva
+                                                    ? "Na recorrência, cada lançamento nasce Pendente ou Atrasado pelo próprio vencimento. Pago é marcado na Conciliação."
+                                                    : `${tipo === "CR" ? "Recebido" : "Pago"} é marcado na Conciliação bancária, ao vincular o título ao extrato.`}
                                     </p>
 
                                     {/* Quitação (só leitura): o que entrou no saldo da conta e nos relatórios. */}
@@ -1658,7 +1856,13 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                 disabled={mutation.isPending}
                                 aria-keyshortcuts="Control+Enter Meta+Enter"
                                 className={modalBtnPrimaryCls}>
-                                {mutation.isPending ? <ModalSpinner/> : editItem ? "Salvar Alterações" : "Concluir Lançamento"}
+                                {mutation.isPending
+                                    ? <ModalSpinner/>
+                                    : editItem
+                                        ? "Salvar Alterações"
+                                        : recorrenteAtiva && datasRecorrencia.length > 0
+                                            ? `Criar ${datasRecorrencia.length} lançamentos`
+                                            : "Concluir Lançamento"}
                             </button>
                         </ModalFooter>
                     </ModalForm>

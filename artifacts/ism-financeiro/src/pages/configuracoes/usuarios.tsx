@@ -16,6 +16,8 @@ import {
     UserCircle,
     KeyRound,
     Building2,
+    Eye,
+    EyeOff,
 } from "lucide-react";
 import {keepPreviousData, useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {
@@ -26,8 +28,10 @@ import {
     type DefinicaoFiltro,
 } from "@/components/shared/filtros";
 import {useToast} from "@/hooks/use-toast";
-import {fetchApiData} from "@/lib/api-config";
+import {ApiError, fetchApiData} from "@/lib/api-config";
 import {PERM} from "@/lib/permissoes";
+import {errosSenhaOpcional} from "@/lib/senha-policy";
+import {SenhaForca} from "@/components/auth/senha-forca";
 import {contarVisiveis, perfisBase, permissoesGranulares, todasPermissoes} from "@/lib/perfis-acesso";
 import {useAuth} from "@/hooks/use-auth";
 import {UsuarioEmpresasModal} from "./usuario-empresas-modal";
@@ -103,7 +107,20 @@ const baseUsuarioSchema = z.object({
     }, "Celular inválido - informe DDD + número (10 ou 11 dígitos)"),
 });
 
-const criarUsuarioSchema = baseUsuarioSchema;
+// Senha opcional na criação: vazia = código de primeiro acesso por e-mail; preenchida = política
+// de senha (a mesma do backend) avaliada com o nome e o e-mail do usuário que está sendo criado.
+const criarUsuarioSchema = baseUsuarioSchema
+    .extend({
+        senha: z.string().optional(),
+        confirmarSenha: z.string().optional(),
+    })
+    .superRefine((d, ctx) => {
+        const erros = errosSenhaOpcional(d.senha, d.confirmarSenha, {email: d.email.trim(), nome: d.nome});
+        if (erros.senha) ctx.addIssue({code: "custom", path: ["senha"], message: erros.senha});
+        if (erros.confirmarSenha) {
+            ctx.addIssue({code: "custom", path: ["confirmarSenha"], message: erros.confirmarSenha});
+        }
+    });
 const editarUsuarioSchema = baseUsuarioSchema;
 
 type CriarUsuarioFormValues = z.infer<typeof criarUsuarioSchema>;
@@ -465,9 +482,11 @@ interface UserModalProps {
     onSave: (values: UsuarioFormValues) => void;
     /** Mostra a seção "Acesso pelo GovADM" (só na edição, para quem edita usuários). */
     mostrarGovadm?: boolean;
+    /** Senha recusada pelo servidor (WEAK_PASSWORD, ex.: vazada): vai para o campo Senha. Objeto novo a cada recusa. */
+    erroSenhaServidor?: { mensagem: string } | null;
 }
 
-function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm}: UserModalProps) {
+function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm, erroSenhaServidor}: UserModalProps) {
     const isEdit = !!initialData;
     const schema = isEdit ? editarUsuarioSchema : criarUsuarioSchema;
     const {confirm, ConfirmDialogProps} = useConfirm();
@@ -475,8 +494,17 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm}: Use
     // [NOVO] Controla se há um parceiro selecionado via lista no autocomplete.
     // No modo edição não é necessário - campo fica desabilitado.
     const [parceiroSelecionadoId, setParceiroSelecionadoId] = useState<number | null>(null);
+    const [senhaVisivel, setSenhaVisivel] = useState(false);
 
-    const {register, handleSubmit, setValue, control, formState: {errors, isDirty}} = useForm<UsuarioFormValues>({
+    const {
+        register,
+        handleSubmit,
+        setValue,
+        setError,
+        watch,
+        control,
+        formState: {errors, isDirty, touchedFields},
+    } = useForm<UsuarioFormValues>({
         resolver: zodResolver(schema),
         defaultValues: {
             nome: initialData?.nome ?? "",
@@ -485,8 +513,24 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm}: Use
             perfil_base: initialData?.perfil_base ?? "",
             telefone: initialData?.telefone ?? "",
             celular: initialData?.celular ?? "",
+            ...(!isEdit && {senha: "", confirmarSenha: ""}),
         } as UsuarioFormValues,
     });
+
+    // Regras ao vivo com o nome e o e-mail digitados neste formulário (o usuário novo, não quem está logado).
+    const valores = watch() as Partial<CriarUsuarioFormValues>;
+    const senha = isEdit ? "" : valores.senha ?? "";
+    const confirmarSenha = isEdit ? "" : valores.confirmarSenha ?? "";
+    const errosSenha = isEdit
+        ? {}
+        : errosSenhaOpcional(senha, confirmarSenha, {email: valores.email?.trim(), nome: valores.nome});
+    const senhaBloqueiaEnvio = !!(errosSenha.senha || errosSenha.confirmarSenha);
+
+    useEffect(() => {
+        if (erroSenhaServidor) {
+            setError("senha" as never, {type: "server", message: erroSenhaServidor.mensagem}, {shouldFocus: true});
+        }
+    }, [erroSenhaServidor, setError]);
 
     async function handleRequestClose() {
         if (isDirty) {
@@ -505,8 +549,13 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm}: Use
     };
 
     // [NOVO] Botão de salvar desabilitado no modo criação enquanto nenhum parceiro
-    // for selecionado via lista do autocomplete
-    const submitDisabled = isPending || (!isEdit && parceiroSelecionadoId === null);
+    // for selecionado via lista do autocomplete, ou enquanto a senha digitada não passar nas regras.
+    const submitDisabled = isPending || (!isEdit && (parceiroSelecionadoId === null || senhaBloqueiaEnvio));
+    const t = touchedFields as Partial<Record<"senha" | "confirmarSenha", boolean>>;
+    // Erro do servidor/submit primeiro; senão o da regra, assim que houver algo digitado.
+    const erroCampoSenha = e.senha?.message ?? (senha !== "" && t.senha ? errosSenha.senha : undefined);
+    const erroCampoConfirmar = e.confirmarSenha?.message
+        ?? (confirmarSenha !== "" || t.confirmarSenha ? errosSenha.confirmarSenha : undefined);
 
     return (
         <Modal onClose={() => void handleRequestClose()}>
@@ -603,12 +652,70 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm}: Use
                             )}/>
                             <FieldError message={e.celular?.message}/>
                         </div>
+
+                        {!isEdit && (
+                            <div className="col-span-full rounded-xl border border-white/10 bg-white/5 p-4 space-y-3">
+                                <div className="flex items-center gap-2">
+                                    <KeyRound aria-hidden="true" className="w-4 h-4 text-primary shrink-0"/>
+                                    <p className="text-xs font-semibold text-white uppercase tracking-wide">
+                                        Credenciais de acesso
+                                    </p>
+                                </div>
+                                <p className="text-xs text-muted-foreground leading-relaxed">
+                                    <span className="font-medium text-white">Sem senha:</span> o usuário recebe por
+                                    e-mail um código de primeiro acesso e cria a própria senha.{" "}
+                                    <span className="font-medium text-white">Com senha:</span> a conta fica pronta e,
+                                    no primeiro login, o usuário troca essa senha por uma pessoal.
+                                </p>
+                                <div className={modalGridCls}>
+                                    <div>
+                                        <label htmlFor="usuario-senha" className={userLabelCls}>
+                                            Senha inicial (opcional)
+                                        </label>
+                                        <div className="relative">
+                                            <input id="usuario-senha" {...register("senha" as never)}
+                                                   type={senhaVisivel ? "text" : "password"}
+                                                   aria-invalid={!!erroCampoSenha}
+                                                   aria-describedby="usuario-senha-regras"
+                                                   className={inputCls(!!erroCampoSenha) + " pr-10"}
+                                                   placeholder="Deixe em branco para enviar o código"
+                                                   autoComplete="new-password"/>
+                                            <button type="button" tabIndex={-1}
+                                                    onClick={() => setSenhaVisivel((v) => !v)}
+                                                    aria-label={senhaVisivel ? "Ocultar senha" : "Mostrar senha"}
+                                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-white transition-colors">
+                                                {senhaVisivel ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
+                                            </button>
+                                        </div>
+                                        <FieldError message={erroCampoSenha}/>
+                                        <div id="usuario-senha-regras">
+                                            <SenhaForca senha={senha} email={valores.email?.trim()} nome={valores.nome}/>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label htmlFor="usuario-confirmar-senha" className={userLabelCls}>
+                                            Confirmar senha
+                                        </label>
+                                        <input id="usuario-confirmar-senha" {...register("confirmarSenha" as never)}
+                                               type={senhaVisivel ? "text" : "password"}
+                                               aria-invalid={!!erroCampoConfirmar}
+                                               className={inputCls(!!erroCampoConfirmar)}
+                                               placeholder="Repita a senha"
+                                               autoComplete="new-password"/>
+                                        <FieldError message={erroCampoConfirmar}/>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
                     {isEdit && mostrarGovadm && initialData && (
                         <UsuarioGovadmSecao usuarioId={initialData.id} usuarioNome={initialData.nome}/>
                     )}
                 </ModalBody>
-                <ModalFooter hint="* Campos obrigatórios · Esc fecha">
+                <ModalFooter
+                    hint={!isEdit && senhaBloqueiaEnvio
+                        ? "Ajuste a senha (ou apague-a para enviar o código) para criar o usuário."
+                        : "* Campos obrigatórios · Esc fecha"}>
                     <button type="button" onClick={() => void handleRequestClose()} className={modalBtnSecondaryCls}>
                         Cancelar
                     </button>
@@ -652,8 +759,10 @@ export default function Usuarios() {
     const [modalKey, setModalKey] = useState(0);
     const [tab, setTab] = useState<"usuarios" | "perfis">("usuarios");
     const {confirm, ConfirmDialogProps} = useConfirm();
+    const [erroSenhaServidor, setErroSenhaServidor] = useState<{ mensagem: string } | null>(null);
 
     const openCreate = () => {
+        setErroSenhaServidor(null);
         setEditingUsuario(null);
         setModalKey((k) => k + 1);
         setShowUserModal(true);
@@ -691,6 +800,8 @@ export default function Usuarios() {
                     perfil_base: data.perfil_base?.trim() || undefined,
                     telefone: digitsOnly(data.telefone ?? "") || undefined,
                     celular: digitsOnly(data.celular ?? "") || undefined,
+                    // Vazia = o backend gera o código de primeiro acesso e manda por e-mail.
+                    senha: data.senha || undefined,
                 }),
             }),
         onSuccess: async (createdUser, variables) => {
@@ -701,11 +812,23 @@ export default function Usuarios() {
                 }).catch(console.error);
             }
             void queryClient.invalidateQueries({queryKey: tenantQueryKey("usuarios")});
-            toast({title: "Usuário criado com sucesso."});
+            toast({
+                title: "Usuário criado com sucesso.",
+                description: variables.senha
+                    ? "No primeiro login, a senha inicial será trocada por uma pessoal."
+                    : "O código de primeiro acesso foi enviado por e-mail.",
+            });
             closeUserModal();
         },
-        onError: (err: Error) =>
-            toast({title: "Erro ao criar usuário", description: err.message, variant: "destructive"}),
+        onError: (err: Error) => {
+            if (err instanceof ApiError && err.code === "WEAK_PASSWORD") {
+                // Ex.: senha que consta em vazamentos (só o servidor checa). O formulário continua aberto.
+                setErroSenhaServidor({mensagem: err.message});
+                toast({title: "Senha recusada", description: err.message, variant: "destructive"});
+                return;
+            }
+            toast({title: "Erro ao criar usuário", description: err.message, variant: "destructive"});
+        },
     });
 
     const updateMutation = useMutation({
@@ -788,6 +911,7 @@ export default function Usuarios() {
                     isPending={isSaving}
                     onSave={handleSave}
                     mostrarGovadm={canEditarUsuarios}
+                    erroSenhaServidor={editingUsuario ? null : erroSenhaServidor}
                 />
             )}
             {canConcederPermissoes && permissoesUsuario && (

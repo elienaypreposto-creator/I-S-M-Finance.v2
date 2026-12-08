@@ -279,11 +279,15 @@ paths:
               $ref: "#/components/schemas/CreateLancamento"
       responses:
         "201":
-          description: Created
+          description: >-
+            Created. Sem `recorrencia`, o lançamento criado. Com `recorrencia`,
+            todas as ocorrências criadas numa escrita só (CreateLancamentoRecorrenteResult).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Lancamento"
+                oneOf:
+                  - $ref: "#/components/schemas/Lancamento"
+                  - $ref: "#/components/schemas/CreateLancamentoRecorrenteResult"
 
   /lancamentos/{id}:
     get:
@@ -1698,6 +1702,10 @@ components:
           type: integer
         total_parcelas:
           type: integer
+        recorrencia_id:
+          type: string
+          nullable: true
+          description: Mesmo valor nas ocorrências criadas juntas por uma recorrência.
         riscos:
           type: array
           items:
@@ -1760,11 +1768,51 @@ components:
           type: array
           items:
             type: string
+        recorrencia:
+          $ref: "#/components/schemas/RecorrenciaLancamento"
       required:
         - tipo
         - vencimento
         - valor
         - status
+
+    RecorrenciaLancamento:
+      type: object
+      description: >-
+        Só na criação. Gera todas as ocorrências (2 a 120), cada uma um lançamento
+        normal com parcela 1/N..N/N. Informe `quantidade` OU `data_fim`.
+        Mensal/anual partem da data original; dia inexistente vira o último dia do mês.
+        Nasce em aberto: status pago/recebido/cancelado e parcela_atual/total_parcelas são recusados.
+      additionalProperties: false
+      properties:
+        frequencia:
+          type: string
+          enum: [ semanal, quinzenal, mensal, anual ]
+        quantidade:
+          type: integer
+          minimum: 2
+          maximum: 120
+        data_fim:
+          type: string
+          format: date
+      required:
+        - frequencia
+
+    CreateLancamentoRecorrenteResult:
+      type: object
+      properties:
+        criados:
+          type: integer
+        recorrencia_id:
+          type: string
+        lancamentos:
+          type: array
+          items:
+            $ref: "#/components/schemas/Lancamento"
+      required:
+        - criados
+        - recorrencia_id
+        - lancamentos
 
     UpdateLancamento:
       type: object
@@ -2077,7 +2125,8 @@ components:
           type: integer
         tipo:
           type: string
-          enum: [ receita, custo, despesa ]
+          # Só receitas e despesas (migration 0039 converteu custo em despesa).
+          enum: [ receita, despesa ]
         categoria:
           type: string
         subcategoria:
@@ -2096,11 +2145,12 @@ components:
       properties:
         tipo:
           type: string
-          enum: [ receita, custo, despesa ]
+          enum: [ receita, despesa ]
         categoria:
           type: string
         subcategoria:
           type: string
+          maxLength: 100
         codigo:
           type: string
       required:
@@ -2114,6 +2164,7 @@ components:
           type: string
         subcategoria:
           type: string
+          maxLength: 100
         ativo:
           type: boolean
 

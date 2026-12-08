@@ -5,12 +5,12 @@ import {naturezaCombinaComTipo, planoContasDoTipo} from "./lancamentos.schema.ts
 const plano = [
     {id: 1, tipo: "receita", categoria: "Receitas", subcategoria: "Serviços"},
     {id: 2, tipo: "despesa", categoria: "Despesas", subcategoria: "Alimentação"},
-    {id: 3, tipo: "custo", categoria: "Custos", subcategoria: "Insumos"},
+    {id: 3, tipo: "despesa", categoria: "Insumos", subcategoria: "Matéria-prima"},
     {id: 4, categoria: "Sem natureza", subcategoria: null},
 ];
 
 describe("plano de contas filtrado pelo tipo do lançamento", () => {
-    it("a receber mostra receita; a pagar mostra custo e despesa", () => {
+    it("a receber mostra receita; a pagar mostra despesa", () => {
         assert.deepEqual(planoContasDoTipo(plano, "CR", []).map((p) => p.id), [1, 4]);
         assert.deepEqual(planoContasDoTipo(plano, "CP", []).map((p) => p.id), [2, 3, 4]);
     });

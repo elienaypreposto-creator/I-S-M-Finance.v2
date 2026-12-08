@@ -7,6 +7,14 @@ import {
     somaRetencoesCents,
     type CampoRetencao,
 } from "@/lib/retencoes";
+import {
+    FREQUENCIAS_RECORRENCIA,
+    MAX_OCORRENCIAS,
+    MIN_OCORRENCIAS,
+    MSG_QUANTIDADE_OCORRENCIAS,
+    gerarOcorrencias,
+    type PedidoRecorrencia,
+} from "@/lib/recorrencia";
 
 export const lancamentoStatusEnum = z.enum([
     "pendente",
@@ -31,14 +39,14 @@ export function ehStatusQuitacao(status: string | null | undefined): boolean {
 }
 
 /**
- * Natureza do plano de contas (`tipo`: receita, custo, despesa) que combina com
- * o lançamento: a receber -> receita; a pagar -> custo ou despesa. Plano sem
- * natureza informada não é escondido.
+ * Natureza do plano de contas (`tipo`: receita ou despesa) que combina com
+ * o lançamento: a receber -> receita; a pagar -> despesa (não há custo: a
+ * migration 0039 converteu custo em despesa). Plano sem natureza informada não é escondido.
  */
 export function naturezaCombinaComTipo(natureza: string | null | undefined, tipo: "CP" | "CR"): boolean {
     const n = (natureza ?? "").trim().toLowerCase();
     if (!n) return true;
-    return tipo === "CR" ? n === "receita" : n === "custo" || n === "despesa";
+    return tipo === "CR" ? n === "receita" : n === "despesa";
 }
 
 /**
@@ -123,6 +131,14 @@ export const lancamentoApiBodySchema = z.object({
     riscos: z.array(z.string()).optional(),
     forma_pagamento: z.enum(["PIX", "TED", "Boleto"]).nullable().optional(),
     dados_pagamento: z.array(dadosPagamentoItemApiSchema).nullable().optional(),
+    // Só na criação: a API gera todas as ocorrências (ver lib/recorrencia.ts).
+    recorrencia: z
+        .object({
+            frequencia: z.enum(FREQUENCIAS_RECORRENCIA),
+            quantidade: z.number().int().optional(),
+            data_fim: z.string().optional(),
+        })
+        .optional(),
     // Retenções na fonte (string decimal, ex.: "15.00"). `valor` segue bruto.
     retencao_ir: z.string().optional(),
     retencao_pis: z.string().optional(),
@@ -316,6 +332,68 @@ export function retencoesBrParaApi(r: RetencoesBr | undefined): Record<CampoRete
     ) as Record<CampoRetencao, string>;
 }
 
+// Recorrência do formulário
+
+export const TERMINOS_RECORRENCIA = ["quantidade", "data"] as const;
+
+export const recorrenciaFormSchema = z.object({
+    ativa: z.boolean(),
+    frequencia: z.enum(FREQUENCIAS_RECORRENCIA),
+    /** Termina após N ocorrências ou numa data final (que calcula N). */
+    termino: z.enum(TERMINOS_RECORRENCIA),
+    quantidade: z.string(),
+    data_fim: z.string(),
+});
+
+export type RecorrenciaForm = z.infer<typeof recorrenciaFormSchema>;
+
+export const recorrenciaFormPadrao: RecorrenciaForm = {
+    ativa: false,
+    frequencia: "mensal",
+    termino: "quantidade",
+    quantidade: "12",
+    data_fim: "",
+};
+
+export const MSG_RECORRENCIA_SO_EM_ABERTO = "Lançamento recorrente nasce em aberto: não pode ser criado como cancelado.";
+
+/** Pedido de recorrência do formulário (quantidade ou data final). */
+export function pedidoRecorrencia(
+    r: RecorrenciaForm,
+): PedidoRecorrencia & {quantidade?: number; data_fim?: string} {
+    return r.termino === "data"
+        ? {frequencia: r.frequencia, data_fim: r.data_fim.trim()}
+        : {frequencia: r.frequencia, quantidade: Number(r.quantidade)};
+}
+
+function validarRecorrenciaDoForm(
+    data: {recorrencia: RecorrenciaForm; vencimento: string; competencia?: string; status: string},
+    ctx: z.RefinementCtx,
+) {
+    const r = data.recorrencia;
+    if (!r.ativa) return;
+    if (data.status !== "pendente" && data.status !== "atrasado") {
+        ctx.addIssue({code: z.ZodIssueCode.custom, path: ["status"], message: MSG_RECORRENCIA_SO_EM_ABERTO});
+    }
+    if (r.termino === "quantidade") {
+        const n = Number(r.quantidade);
+        if (!/^\d+$/.test(r.quantidade.trim()) || n < MIN_OCORRENCIAS || n > MAX_OCORRENCIAS) {
+            ctx.addIssue({code: z.ZodIssueCode.custom, path: ["recorrencia", "quantidade"], message: MSG_QUANTIDADE_OCORRENCIAS});
+        }
+        return;
+    }
+    if (!r.data_fim.trim()) {
+        ctx.addIssue({code: z.ZodIssueCode.custom, path: ["recorrencia", "data_fim"], message: "Informe a data final."});
+        return;
+    }
+    // Sem vencimento válido o erro já aparece no próprio campo.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.vencimento)) return;
+    const gerado = gerarOcorrencias(data.vencimento, competenciaToIso(data.competencia), pedidoRecorrencia(r));
+    if (!gerado.ok) {
+        ctx.addIssue({code: z.ZodIssueCode.custom, path: ["recorrencia", "data_fim"], message: gerado.mensagem});
+    }
+}
+
 // Schema do formulário modal
 
 export const lancamentoModalFormSchema = z.object({
@@ -386,7 +464,11 @@ export const lancamentoModalFormSchema = z.object({
 
     // Split de pagamento - array vazio = sem forma de pagamento informada (CR ou CP sem detalhe)
     pagamentos: z.array(pagamentoItemFormSchema),
+
+    // Recorrência (só no novo lançamento): gera todas as ocorrências ao salvar.
+    recorrencia: recorrenciaFormSchema,
 }).superRefine((data, ctx) => {
+    validarRecorrenciaDoForm(data, ctx);
     if (data.exigir_tipo_documento && !data.tipo_documento) {
         ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -565,6 +647,7 @@ export function getLancamentoModalDefaultValues(editItem?: LancamentoEditItem | 
         centro_custo_id: "",
         riscos: [],
         pagamentos: [],
+        recorrencia: {...recorrenciaFormPadrao},
     };
 
     if (!editItem) return base;
@@ -598,7 +681,7 @@ export function getLancamentoModalDefaultValues(editItem?: LancamentoEditItem | 
 /**
  * Converte "MM/YYYY" -> "YYYY-MM-01" (coluna date no PostgreSQL)
  */
-function competenciaToIso(value: string | undefined | null): string | null {
+export function competenciaToIso(value: string | undefined | null): string | null {
     const v = value?.trim();
     if (!v) return null;
     const [mm, yyyy] = v.split("/");
@@ -692,12 +775,14 @@ export function mapModalFormToApiBody(values: LancamentoModalFormValues): Lancam
         juros: brMoneyDisplayToApiString(values.jurosBr ?? "") || "0.00",
         ...retencoesBrParaApi(values.retencoesBr),
         // Quitação não sai do formulário: o status de um título quitado é só leitura.
-        status: ehStatusQuitacao(values.status) ? undefined : values.status,
+        // Na recorrência cada ocorrência nasce aberta pelo próprio vencimento (a API decide).
+        status: ehStatusQuitacao(values.status) || values.recorrencia?.ativa ? undefined : values.status,
         plano_conta_id: values.plano_conta_id === "" ? null : Number(values.plano_conta_id),
         departamento_id: values.departamento_id === "" ? null : Number(values.departamento_id),
         centro_custo_id: values.centro_custo_id === "" ? null : Number(values.centro_custo_id),
         riscos: values.riscos,
         forma_pagamento: dadosPagamento && dadosPagamento.length > 0 ? dadosPagamento[0].tipo : null,
         dados_pagamento: dadosPagamento,
+        ...(values.recorrencia?.ativa ? {recorrencia: pedidoRecorrencia(values.recorrencia)} : {}),
     };
 }

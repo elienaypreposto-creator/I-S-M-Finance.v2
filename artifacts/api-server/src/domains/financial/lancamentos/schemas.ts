@@ -8,6 +8,13 @@ import {
     somaRetencoesCents,
     type CampoRetencao,
 } from "../../../utils/retencoes";
+import {
+    FREQUENCIAS_RECORRENCIA,
+    MAX_OCORRENCIAS,
+    MIN_OCORRENCIAS,
+    MSG_QUANTIDADE_OCORRENCIAS,
+    lerDataCivil,
+} from "./recorrencia";
 
 const nullableId = z.coerce.number().int().positive().nullable().optional();
 
@@ -198,7 +205,79 @@ const lancamentoBaseSchema = z.object({
     ...retencoesShape,
 });
 
-export const createLancamentoBodySchema = lancamentoBaseSchema.superRefine(validarRetencoesAteValor);
+/**
+ * Recorrência (só na criação): gera todas as ocorrências de uma vez.
+ * Informe a quantidade OU a data final (que calcula a quantidade).
+ */
+export const recorrenciaSchema = z
+    .object({
+        frequencia: z.enum(FREQUENCIAS_RECORRENCIA, {
+            errorMap: () => ({message: "Frequência da recorrência inválida (semanal, quinzenal, mensal ou anual)."}),
+        }),
+        quantidade: z.coerce
+            .number({invalid_type_error: MSG_QUANTIDADE_OCORRENCIAS})
+            .int(MSG_QUANTIDADE_OCORRENCIAS)
+            .min(MIN_OCORRENCIAS, MSG_QUANTIDADE_OCORRENCIAS)
+            .max(MAX_OCORRENCIAS, MSG_QUANTIDADE_OCORRENCIAS)
+            .optional(),
+        data_fim: z
+            .string()
+            .trim()
+            .refine((v) => lerDataCivil(v) != null, "Data final da recorrência inválida (use AAAA-MM-DD).")
+            .optional(),
+    })
+    .strict()
+    .superRefine((r, ctx) => {
+        if ((r.quantidade !== undefined) === (r.data_fim !== undefined)) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Informe a quantidade de ocorrências ou a data final da recorrência (uma das duas).",
+            });
+        }
+    });
+
+export type RecorrenciaBody = z.infer<typeof recorrenciaSchema>;
+
+export const MSG_RECORRENCIA_SO_EM_ABERTO =
+    "Lançamento recorrente nasce em aberto: não pode ser criado como pago, recebido ou cancelado.";
+
+/** Recorrência: tudo nasce em aberto e as parcelas são numeradas pela própria recorrência. */
+function validarRecorrencia(
+    body: {
+        recorrencia?: RecorrenciaBody;
+        status?: string;
+        vencimento: string;
+        parcela_atual?: number;
+        total_parcelas?: number;
+    },
+    ctx: z.RefinementCtx,
+) {
+    if (!body.recorrencia) return;
+    if (body.status !== undefined && body.status !== "pendente" && body.status !== "atrasado") {
+        ctx.addIssue({code: z.ZodIssueCode.custom, path: ["status"], message: MSG_RECORRENCIA_SO_EM_ABERTO});
+    }
+    if (body.parcela_atual !== undefined || body.total_parcelas !== undefined) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["parcela_atual"],
+            message: "Na recorrência a parcela (1/N) é calculada: não envie parcela_atual nem total_parcelas.",
+        });
+    }
+    if (!lerDataCivil(body.vencimento)) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["vencimento"],
+            message: "Data de vencimento inválida (use AAAA-MM-DD).",
+        });
+    }
+}
+
+export const createLancamentoBodySchema = lancamentoBaseSchema
+    .extend({recorrencia: recorrenciaSchema.optional()})
+    .superRefine((body, ctx) => {
+        validarRetencoesAteValor(body, ctx);
+        validarRecorrencia(body, ctx);
+    });
 
 export const updateLancamentoBodySchema = lancamentoBaseSchema.partial();
 

@@ -69,8 +69,10 @@ type MetaItem = {
     plano_conta_id: number;
     categoria: string | null;
     subcategoria?: string | null;
-    /** Tipo da conta do plano: receita, custo ou despesa. */
+    /** Tipo da conta do plano: receita ou despesa. */
     tipo?: TipoCategoria | null;
+    /** Posição da categoria no Plano de Contas: as linhas seguem a mesma ordem. */
+    ordem_categoria?: number | null;
     mes: number;
     valor_projetado: number;
     valor_realizado: number;
@@ -161,7 +163,7 @@ function CelulasValores({v, grupo, dinheiro, inicioGrupo, destaque, semMeta}: {
 
 /** Nome da categoria; com tipo/caminho quando há outra de nome parecido (ou quando pedido). */
 function NomeCategoria({linha, mostrarTipo}: { linha: LinhaCategoriaMeta; mostrarTipo?: boolean }) {
-    const tag = mostrarTipo || linha.nomeParecido || linha.tipo === "custo";
+    const tag = mostrarTipo || linha.nomeParecido;
     return (
         <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -550,7 +552,7 @@ export default function MetasRelatorio() {
                                 dinheiro={dinheiro}
                             />
                             <CardGrupo
-                                titulo="Despesas (custos + despesas)"
+                                titulo="Despesas"
                                 icone={<TrendingDown className="w-5 h-5 text-rose-400"/>}
                                 bloco={despesas}
                                 rotuloPct="consumido"
@@ -691,7 +693,7 @@ export default function MetasRelatorio() {
                                     </thead>
                                     <tbody className="divide-y divide-white/5">
                                     {secaoGrupo(receitas, "Receitas", "% atingido", "text-teal-300")}
-                                    {secaoGrupo(despesas, "Despesas", "custos + despesas · % consumido", "text-rose-300")}
+                                    {secaoGrupo(despesas, "Despesas", "% consumido", "text-rose-300")}
                                     {semMeta.length > 0 && (
                                         <>
                                             {cabecalhoSecao("Sem meta", "realizado sem orçamento no período, fora do %", "text-white/70")}

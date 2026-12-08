@@ -52,7 +52,8 @@ export function resumirCadastroMetas(
 ): ResumoCadastroMetas {
     const mesesSet = new Set(meses);
     const planoPorId = new Map(planos.map((p) => [p.id, p]));
-    const porTipo: Record<string, number> = {receita: 0, custo: 0, despesa: 0};
+    // Só Receitas e Despesas; "custo" de cadastro antigo conta como despesa.
+    const porTipo: Record<string, number> = {receita: 0, despesa: 0};
     const comMeta = new Set<number>();
 
     for (const m of metas) {
@@ -60,12 +61,13 @@ export function resumirCadastroMetas(
         const plano = planoPorId.get(m.plano_conta_id);
         if (!plano) continue;
         const v = valorMeta(m.valor_projetado);
-        if (plano.tipo in porTipo) porTipo[plano.tipo] += v;
+        const tipo = plano.tipo === "custo" ? "despesa" : plano.tipo;
+        if (tipo in porTipo) porTipo[tipo] += v;
         if (v > 0 && plano.ativo) comMeta.add(plano.id);
     }
 
     const receitas = porTipo.receita;
-    const saidas = porTipo.custo + porTipo.despesa;
+    const saidas = porTipo.despesa;
     return {
         receitas,
         saidas,
@@ -112,7 +114,7 @@ export function rotuloPeriodoMetas(meses: readonly number[], ano: number): strin
  * Rótulo acessível da célula: "Meta de Vendas / Produtos em Março de 2026: R$ 1.500,00".
  * `valorTexto` já vem tratado pela preferência de ocultar valores; null = sem meta.
  */
-const TIPO_NO_ROTULO: Record<string, string> = {receita: "receita", custo: "custo", despesa: "despesa"};
+const TIPO_NO_ROTULO: Record<string, string> = {receita: "receita", custo: "despesa", despesa: "despesa"};
 
 /**
  * Nome da linha para o leitor de tela: "Categoria / Subcategoria (tipo)". O tipo

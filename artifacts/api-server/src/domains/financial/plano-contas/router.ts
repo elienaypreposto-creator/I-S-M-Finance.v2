@@ -7,8 +7,10 @@ import { planoContasService } from "./plano-contas.service";
 import { requireTenant } from "../../../lib/tenant-scope";
 import {
   type CreatePlanoContaBody,
+  type OrdemCategoriasBody,
   type UpdatePlanoContaBody,
   createPlanoContaBodySchema,
+  ordemCategoriasBodySchema,
   planoContaIdParamSchema,
   updatePlanoContaBodySchema,
 } from "./schemas";
@@ -30,6 +32,20 @@ router.post(
   asyncHandler(async (req, res) => {
     const item = await planoContasService.create(requireTenant(req).empresaId, req.body as CreatePlanoContaBody);
     return successResponse(res, item, null, 201);
+  }),
+);
+
+// Antes de "/plano-contas/:id", senão "ordem-categorias" cairia como id.
+router.put(
+  "/plano-contas/ordem-categorias",
+  withPermission("configuracoes:plano-contas:editar"),
+  validateBody(ordemCategoriasBodySchema),
+  asyncHandler(async (req, res) => {
+    const items = await planoContasService.reordenarCategorias(
+      requireTenant(req).empresaId,
+      req.body as OrdemCategoriasBody,
+    );
+    return successResponse(res, items);
   }),
 );
 

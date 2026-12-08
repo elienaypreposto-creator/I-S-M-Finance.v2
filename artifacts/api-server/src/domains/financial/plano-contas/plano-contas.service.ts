@@ -1,13 +1,19 @@
-import {count, eq} from "drizzle-orm";
+import {asc, count, eq, inArray, sql} from "drizzle-orm";
 import {db} from "@workspace/db";
 import {lancamentosTable, metasTable, planoContasTable} from "@workspace/db/schema";
 import {AppError} from "../../../utils/app-error";
 import {tenantScope, tenantWhere, withEmpresaId} from "../../../lib/tenant-scope";
-import {limparNome} from "../../../utils/nomes";
-import {acharPlanoDuplicado, categoriaExistente, grupoDreCompativel} from "./plano-contas-regras";
-import type {CreatePlanoContaBody, UpdatePlanoContaBody} from "./schemas";
+import {limparNome, normalizarNome} from "../../../utils/nomes";
+import {
+    acharPlanoDuplicado,
+    categoriaExistente,
+    grupoDreCompativel,
+    montarOrdemCategorias,
+    ordemCategoriaPara,
+} from "./plano-contas-regras";
+import type {CreatePlanoContaBody, OrdemCategoriasBody, UpdatePlanoContaBody} from "./schemas";
 
-const ROTULO_TIPO: Record<string, string> = {receita: "Receita", custo: "Custo", despesa: "Despesa"};
+const ROTULO_TIPO: Record<string, string> = {receita: "Receita", despesa: "Despesa"};
 
 /** Recusa linha da DRE incoerente com o tipo e conta repetida (sem caixa/acento/espaços). */
 async function validarCadastro(
@@ -19,7 +25,7 @@ async function validarCadastro(
             400,
             "VALIDATION_ERROR",
             `A linha da DRE escolhida não combina com o tipo ${ROTULO_TIPO[alvo.tipo.toLowerCase()] ?? alvo.tipo}. ` +
-            "Receita só entra em Receita bruta ou Fora da DRE; custo e despesa não entram em Receita bruta.",
+            "Receita só entra em Receita bruta ou Fora da DRE; despesa não entra em Receita bruta.",
         );
     }
 
@@ -29,6 +35,7 @@ async function validarCadastro(
             tipo: planoContasTable.tipo,
             categoria: planoContasTable.categoria,
             subcategoria: planoContasTable.subcategoria,
+            ordem_categoria: planoContasTable.ordem_categoria,
         })
         .from(planoContasTable)
         .where(tenantScope(planoContasTable, empresaId));
@@ -41,12 +48,50 @@ async function validarCadastro(
 }
 
 export const planoContasService = {
+    /**
+     * Ordem de todas as listas de plano de contas: tipo (receitas, despesas),
+     * categoria na ordem manual da empresa e subcategoria em ordem alfabética.
+     */
     async list(empresaId: number) {
         return db
             .select()
             .from(planoContasTable)
             .where(tenantScope(planoContasTable, empresaId))
-            .orderBy(planoContasTable.tipo, planoContasTable.categoria);
+            .orderBy(
+                sql`CASE ${planoContasTable.tipo} WHEN 'receita' THEN 0 WHEN 'despesa' THEN 1 ELSE 2 END`,
+                asc(planoContasTable.ordem_categoria),
+                sql`lower(${planoContasTable.categoria})`,
+                sql`lower(${planoContasTable.subcategoria}) NULLS FIRST`,
+                asc(planoContasTable.id),
+            );
+    },
+
+    /** Grava a nova ordem das categorias de um tipo (todas as linhas de cada categoria). */
+    async reordenarCategorias(empresaId: number, payload: OrdemCategoriasBody) {
+        const existentes = await db
+            .select({
+                id: planoContasTable.id,
+                tipo: planoContasTable.tipo,
+                categoria: planoContasTable.categoria,
+            })
+            .from(planoContasTable)
+            .where(tenantWhere(planoContasTable, empresaId, eq(planoContasTable.tipo, payload.tipo)));
+
+        const resultado = montarOrdemCategorias(existentes, payload.tipo, payload.categorias);
+        if (!resultado.ok) {
+            throw new AppError(409, "CONFLICT", resultado.motivo);
+        }
+
+        await db.transaction(async (tx) => {
+            for (const grupo of resultado.grupos) {
+                await tx
+                    .update(planoContasTable)
+                    .set({ordem_categoria: grupo.ordem})
+                    .where(tenantWhere(planoContasTable, empresaId, inArray(planoContasTable.id, grupo.ids)));
+            }
+        });
+
+        return planoContasService.list(empresaId);
     },
 
     async create(empresaId: number, payload: CreatePlanoContaBody) {
@@ -61,6 +106,8 @@ export const planoContasService = {
         });
         // Conta nova cai no grupo existente com a grafia já cadastrada ("saude" → "Saúde").
         const categoria = categoriaExistente(existentes, tipo, categoriaDigitada) ?? categoriaDigitada;
+        // Subcategoria nova fica na posição do grupo; categoria nova entra no fim.
+        const ordem_categoria = ordemCategoriaPara(existentes, tipo, categoria);
 
         const [item] = await db
             .insert(planoContasTable)
@@ -73,6 +120,7 @@ export const planoContasService = {
                         codigo: payload.codigo ?? null,
                         grupo_dre: payload.grupo_dre ?? null,
                         ativo: payload.ativo ?? true,
+                        ordem_categoria,
                     },
                     empresaId,
                 ),
@@ -128,17 +176,44 @@ export const planoContasService = {
         if (alteracoes.subcategoria !== undefined) alteracoes.subcategoria = limparNome(alteracoes.subcategoria) || null;
 
         // Valida o cadastro como fica depois da edição (campos ausentes mantêm o atual).
-        await validarCadastro(empresaId, {
+        const tipoFinal = alteracoes.tipo ?? atual.tipo;
+        const categoriaFinal = alteracoes.categoria ?? atual.categoria;
+        const existentes = await validarCadastro(empresaId, {
             id,
-            tipo: alteracoes.tipo ?? atual.tipo,
-            categoria: alteracoes.categoria ?? atual.categoria,
+            tipo: tipoFinal,
+            categoria: categoriaFinal,
             subcategoria: alteracoes.subcategoria !== undefined ? alteracoes.subcategoria : atual.subcategoria,
             grupo_dre: alteracoes.grupo_dre !== undefined ? alteracoes.grupo_dre : atual.grupo_dre,
         });
 
+        // Mudou de grupo (tipo ou categoria): vai para a posição do grupo de destino, ou
+        // para o fim se o grupo é novo. Renomear a única conta da categoria mantém o lugar.
+        const mudouGrupo =
+            tipoFinal.toLowerCase() !== atual.tipo.toLowerCase() ||
+            normalizarNome(categoriaFinal) !== normalizarNome(atual.categoria);
+        let ordem_categoria = atual.ordem_categoria;
+        if (mudouGrupo) {
+            const destinoExiste = existentes.some(
+                (c) =>
+                    c.id !== id &&
+                    c.tipo.toLowerCase() === tipoFinal.toLowerCase() &&
+                    normalizarNome(c.categoria) === normalizarNome(categoriaFinal),
+            );
+            const sozinhoNoGrupo = !existentes.some(
+                (c) =>
+                    c.id !== id &&
+                    c.tipo.toLowerCase() === atual.tipo.toLowerCase() &&
+                    normalizarNome(c.categoria) === normalizarNome(atual.categoria),
+            );
+            const mesmoTipo = tipoFinal.toLowerCase() === atual.tipo.toLowerCase();
+            if (destinoExiste || !mesmoTipo || !sozinhoNoGrupo) {
+                ordem_categoria = ordemCategoriaPara(existentes, tipoFinal, categoriaFinal, id);
+            }
+        }
+
         const [item] = await db
             .update(planoContasTable)
-            .set({...alteracoes, updated_at: new Date()})
+            .set({...alteracoes, ordem_categoria, updated_at: new Date()})
             .where(tenantWhere(planoContasTable, empresaId, eq(planoContasTable.id, id)))
             .returning();
 

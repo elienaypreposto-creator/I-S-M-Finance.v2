@@ -554,7 +554,7 @@ export const DeleteContaBancariaParams = zod.object({
 
 export const GetPlanoContasResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -562,10 +562,12 @@ export const GetPlanoContasResponseItem = zod.object({
 });
 export const GetPlanoContasResponse = zod.array(GetPlanoContasResponseItem);
 
+export const createPlanoContaItemBodySubcategoriaMax = 100;
+
 export const CreatePlanoContaItemBody = zod.object({
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
-  subcategoria: zod.string().optional(),
+  subcategoria: zod.string().max(createPlanoContaItemBodySubcategoriaMax).optional(),
   codigo: zod.string().optional(),
 });
 
@@ -573,15 +575,17 @@ export const UpdatePlanoContaItemParams = zod.object({
   id: zod.coerce.number(),
 });
 
+export const updatePlanoContaItemBodySubcategoriaMax = 100;
+
 export const UpdatePlanoContaItemBody = zod.object({
   categoria: zod.string().optional(),
-  subcategoria: zod.string().optional(),
+  subcategoria: zod.string().max(updatePlanoContaItemBodySubcategoriaMax).optional(),
   ativo: zod.boolean().optional(),
 });
 
 export const UpdatePlanoContaItemResponse = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -1395,7 +1399,7 @@ export const ApiV1FiliaisResponse = zod.array(ApiV1FiliaisResponseItem);
  */
 export const ApiV1PlanoContasResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -1408,7 +1412,7 @@ export const ApiV1PlanoContasResponse = zod.array(ApiV1PlanoContasResponseItem);
  */
 export const ApiV1CategoriaPlanoContaResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),

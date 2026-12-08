@@ -58,6 +58,8 @@ const BODIES: Record<string, (alvo: EmpresaFx) => unknown> = {
     "PUT /parceiros/:id": (b) => ({tipo_pessoa: "PJ", nome: "HACK", cpf_cnpj: "11222333000181", empresa_id: b.id}),
     "POST /plano-contas": (b) => ({tipo: "despesa", categoria: "HACK", empresa_id: b.id}),
     "PUT /plano-contas/:id": (b) => ({categoria: "HACK", empresa_id: b.id}),
+    // A tenta reordenar a categoria de B: a lista não casa com as categorias de A (409) e B fica intacta.
+    "PUT /plano-contas/ordem-categorias": (b) => ({tipo: "despesa", categorias: [`${b.marker} Categoria`], empresa_id: b.id}),
     "POST /filiais": (b) => ({nome: "HACK", empresa_id: b.id}),
     "PUT /filiais/:id": (b) => ({nome: "HACK", empresa_id: b.id}),
     "POST /departamentos": (b) => ({nome: "HACK", empresa_id: b.id}),
