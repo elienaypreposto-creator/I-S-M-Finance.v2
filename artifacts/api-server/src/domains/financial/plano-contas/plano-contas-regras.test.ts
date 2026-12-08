@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
-import {acharPlanoDuplicado, categoriaExistente, grupoDreCompativel} from "./plano-contas-regras.js";
+import {
+    acharPlanoDuplicado,
+    categoriaExistente,
+    grupoDreCompativel,
+    montarOrdemCategorias,
+    ordemCategoriaPara,
+} from "./plano-contas-regras.js";
 
 describe("plano-contas-regras — coerência tipo × linha da DRE", () => {
     it("sem linha da DRE (segue o tipo) é sempre coerente", () => {
@@ -65,5 +71,50 @@ describe("plano-contas-regras — conta duplicada", () => {
     it("categoriaExistente devolve a grafia já cadastrada no mesmo tipo", () => {
         assert.equal(categoriaExistente(contas, "despesa", "SAUDE "), "Saúde");
         assert.equal(categoriaExistente(contas, "custo", "Saúde"), undefined);
+    });
+});
+
+describe("plano-contas-regras — ordem manual das categorias", () => {
+    const contas = [
+        {id: 1, tipo: "despesa", categoria: "Pessoal", subcategoria: "Salários", ordem_categoria: 2},
+        {id: 2, tipo: "despesa", categoria: "Pessoal", subcategoria: "Férias", ordem_categoria: 2},
+        {id: 3, tipo: "despesa", categoria: "Saúde", subcategoria: null, ordem_categoria: 1},
+        {id: 4, tipo: "despesa", categoria: "Aluguel", subcategoria: null, ordem_categoria: 3},
+        {id: 5, tipo: "receita", categoria: "Serviços", subcategoria: null, ordem_categoria: 7},
+    ];
+
+    it("subcategoria nova fica na posição do grupo (sem caixa/acento)", () => {
+        assert.equal(ordemCategoriaPara(contas, "despesa", "  pessoal "), 2);
+        assert.equal(ordemCategoriaPara(contas, "despesa", "SAUDE"), 1);
+    });
+
+    it("categoria nova entra no fim do tipo; tipo vazio começa em 1", () => {
+        assert.equal(ordemCategoriaPara(contas, "despesa", "Impostos"), 4);
+        assert.equal(ordemCategoriaPara(contas, "receita", "Juros"), 8);
+        assert.equal(ordemCategoriaPara([], "despesa", "Primeira"), 1);
+    });
+
+    it("a própria conta (edição) não conta como grupo de destino", () => {
+        assert.equal(ordemCategoriaPara(contas, "despesa", "Aluguel", 4), 3);
+    });
+
+    it("monta a ordem nova com todas as linhas de cada categoria", () => {
+        const r = montarOrdemCategorias(contas, "despesa", ["Aluguel", "pessoal", "Saude"]);
+        assert.deepEqual(r, {
+            ok: true,
+            grupos: [
+                {ids: [4], ordem: 1},
+                {ids: [1, 2], ordem: 2},
+                {ids: [3], ordem: 3},
+            ],
+        });
+    });
+
+    it("lista com categoria faltando, sobrando ou repetida é recusada", () => {
+        assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal"]).ok, false);
+        assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal", "Saúde", "Outra"]).ok, false);
+        assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal", "pessoal"]).ok, false);
+        // Categoria de outro tipo não entra na lista deste tipo.
+        assert.equal(montarOrdemCategorias(contas, "despesa", ["Aluguel", "Pessoal", "Serviços"]).ok, false);
     });
 });

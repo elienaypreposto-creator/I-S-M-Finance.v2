@@ -29,3 +29,14 @@ export const updatePlanoContaBodySchema = createPlanoContaBodySchema.partial();
 
 export type CreatePlanoContaBody = z.infer<typeof createPlanoContaBodySchema>;
 export type UpdatePlanoContaBody = z.infer<typeof updatePlanoContaBodySchema>;
+
+/** PUT /plano-contas/ordem-categorias: todas as categorias do tipo, na ordem nova. */
+export const ordemCategoriasBodySchema = z.object({
+    tipo: z.enum(["receita", "custo", "despesa"], {message: "Tipo inválido."}),
+    categorias: z
+        .array(z.string().trim().min(1))
+        .min(1, {message: "Informe as categorias na ordem desejada."})
+        .max(1000),
+});
+
+export type OrdemCategoriasBody = z.infer<typeof ordemCategoriasBodySchema>;

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import {describe, it} from "node:test";
-import {acharPlanoDuplicado, categoriaExistente, grupoDreCompativel, GRUPOS_DRE_POR_TIPO} from "./plano-contas-regras.ts";
+import {
+    acharPlanoDuplicado,
+    agruparPorCategoria,
+    categoriaExistente,
+    grupoDreCompativel,
+    GRUPOS_DRE_POR_TIPO,
+    moverCategoria,
+    ordenarPlanoContas,
+} from "./plano-contas-regras.ts";
 
 describe("plano de contas — coerência tipo × linha da DRE", () => {
     it("receita não pode ir para despesa, custo ou dedução", () => {
@@ -43,5 +51,41 @@ describe("plano de contas — duplicata", () => {
     it("categoriaExistente devolve a grafia já cadastrada", () => {
         assert.equal(categoriaExistente(contas, "despesa", "SAUDE"), "Saúde");
         assert.equal(categoriaExistente(contas, "custo", "Saúde"), undefined);
+    });
+});
+
+describe("plano de contas — ordem manual das categorias", () => {
+    const contas = [
+        {id: 1, tipo: "despesa", categoria: "Aluguel", subcategoria: null, ordem_categoria: 3},
+        {id: 2, tipo: "despesa", categoria: "Pessoal", subcategoria: "Salários", ordem_categoria: 1},
+        {id: 3, tipo: "despesa", categoria: "pessoal ", subcategoria: "Férias", ordem_categoria: 1},
+        {id: 4, tipo: "despesa", categoria: "Pessoal", subcategoria: "13º", ordem_categoria: 1},
+        {id: 5, tipo: "receita", categoria: "Zeta", subcategoria: null, ordem_categoria: 9},
+        {id: 6, tipo: "despesa", categoria: "Viagens", subcategoria: "Hotel", ordem_categoria: 2},
+    ];
+
+    it("categorias na ordem manual (não alfabética); subcategorias em ordem alfabética", () => {
+        const grupos = agruparPorCategoria(contas.filter((c) => c.tipo === "despesa"));
+        assert.deepEqual(grupos.map((g) => g.categoria), ["Pessoal", "Viagens", "Aluguel"]);
+        assert.deepEqual(grupos[0].itens.map((c) => c.subcategoria), ["13º", "Férias", "Salários"]);
+    });
+
+    it("lista geral: receitas antes das despesas, depois a ordem manual", () => {
+        assert.deepEqual(ordenarPlanoContas(contas).map((c) => c.id), [5, 4, 3, 2, 6, 1]);
+    });
+
+    it("sem ordem gravada (empate) cai na ordem alfabética", () => {
+        const semOrdem = [
+            {id: 1, tipo: "despesa", categoria: "Saúde", subcategoria: null},
+            {id: 2, tipo: "despesa", categoria: "Água", subcategoria: null},
+        ];
+        assert.deepEqual(agruparPorCategoria(semOrdem).map((g) => g.categoria), ["Água", "Saúde"]);
+    });
+
+    it("mover troca com a vizinha e não passa das pontas", () => {
+        assert.deepEqual(moverCategoria(["A", "B", "C"], 1, -1), ["B", "A", "C"]);
+        assert.deepEqual(moverCategoria(["A", "B", "C"], 1, 1), ["A", "C", "B"]);
+        assert.equal(moverCategoria(["A", "B", "C"], 0, -1), null);
+        assert.equal(moverCategoria(["A", "B", "C"], 2, 1), null);
     });
 });

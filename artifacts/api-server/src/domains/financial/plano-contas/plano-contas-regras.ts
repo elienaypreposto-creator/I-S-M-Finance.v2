@@ -63,3 +63,63 @@ export function categoriaExistente(
     return contas.find((c) => c.tipo.toLowerCase() === tipo.toLowerCase() && normalizarNome(c.categoria) === chave)
         ?.categoria;
 }
+
+type ContaOrdenavel = ChavePlano & { id: number; ordem_categoria: number };
+
+/**
+ * Posição da categoria para uma conta nova (ou que mudou de tipo/categoria):
+ * a do grupo já existente no tipo; categoria nova entra no fim.
+ * `ignorarId` tira a própria conta da conta (edição).
+ */
+export function ordemCategoriaPara(
+    contas: readonly ContaOrdenavel[],
+    tipo: string,
+    categoria: string,
+    ignorarId?: number,
+): number {
+    const tipoAlvo = tipo.toLowerCase();
+    const chave = normalizarNome(categoria);
+    const doTipo = contas.filter((c) => c.id !== ignorarId && c.tipo.toLowerCase() === tipoAlvo);
+    const mesmoGrupo = doTipo.find((c) => normalizarNome(c.categoria) === chave);
+    if (mesmoGrupo) return mesmoGrupo.ordem_categoria;
+    return doTipo.reduce((max, c) => Math.max(max, c.ordem_categoria), 0) + 1;
+}
+
+export type OrdemCategoriasResultado =
+    | { ok: true; grupos: { ids: number[]; ordem: number }[] }
+    | { ok: false; motivo: string };
+
+/**
+ * Nova ordem das categorias de um tipo, na sequência enviada pela tela.
+ * A lista tem que trazer cada categoria do tipo uma única vez (comparando sem
+ * caixa/acento/espaços); se faltar ou sobrar alguma, a tela está desatualizada.
+ */
+export function montarOrdemCategorias(
+    contas: readonly (ChavePlano & { id: number })[],
+    tipo: string,
+    categoriasNaOrdem: readonly string[],
+): OrdemCategoriasResultado {
+    const tipoAlvo = tipo.toLowerCase();
+    const idsPorCategoria = new Map<string, number[]>();
+    for (const c of contas) {
+        if (c.tipo.toLowerCase() !== tipoAlvo) continue;
+        const chave = normalizarNome(c.categoria);
+        const ids = idsPorCategoria.get(chave) ?? [];
+        ids.push(c.id);
+        idsPorCategoria.set(chave, ids);
+    }
+
+    const chaves = categoriasNaOrdem.map((c) => normalizarNome(c));
+    const desatualizada = {
+        ok: false as const,
+        motivo: "A lista de categorias mudou desde que a tela foi aberta. Recarregue a página e tente de novo.",
+    };
+    if (new Set(chaves).size !== chaves.length) return desatualizada;
+    if (chaves.length !== idsPorCategoria.size) return desatualizada;
+    if (chaves.some((chave) => !idsPorCategoria.has(chave))) return desatualizada;
+
+    return {
+        ok: true,
+        grupos: chaves.map((chave, i) => ({ids: idsPorCategoria.get(chave)!, ordem: i + 1})),
+    };
+}

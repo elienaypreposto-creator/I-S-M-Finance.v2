@@ -13,6 +13,9 @@ export const planoContasTable = pgTable("plano_contas", {
   codigo: text("codigo"),
   // Linha da DRE: receita, deducao, custo, despesa ou fora. NULL = segue o tipo.
   grupo_dre: text("grupo_dre"),
+  // Posição da categoria dentro do tipo (ordem manual da tela). Todas as linhas da
+  // mesma categoria guardam o mesmo número; subcategorias seguem a ordem alfabética.
+  ordem_categoria: integer("ordem_categoria").default(0).notNull(),
   ativo: boolean("ativo").default(true).notNull(),
   created_at: timestamp("created_at").defaultNow().notNull(),
   updated_at: timestamp("updated_at").defaultNow().notNull(),

@@ -7,6 +7,7 @@ import {useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {useToast} from "@/hooks/use-toast";
 import {useAuth} from "@/hooks/use-auth";
 import {PERM} from "@/lib/permissoes";
+import {ordenarPlanoContas} from "@/lib/plano-contas-regras";
 import {ToastAction} from "@/components/ui/toast";
 import {fetchApiData} from "@/lib/api-config";
 import {formatCurrency} from "@/lib/utils";
@@ -42,6 +43,7 @@ type PlanoConta = {
     categoria: string;
     subcategoria: string | null;
     ativo: boolean;
+    ordem_categoria?: number;
 };
 
 type MetaRow = {
@@ -66,7 +68,6 @@ const TODOS_MESES = Array.from({length: 12}, (_, i) => i + 1);
 // ─── Filtros (ISMF-33) — estado na URL: ?ano=2026&plano_conta_id=12&mes=1,2,3
 const OPCOES_MES: OpcaoFiltro[] = MESES_EXTENSO.map((rotulo, i) => ({valor: String(i + 1), rotulo}));
 const TIPO_ROTULO_CURTO: Record<string, string> = {receita: "Receitas", custo: "Custos", despesa: "Despesas"};
-const collator = new Intl.Collator("pt-BR", {sensitivity: "base"});
 
 /** Ano vindo da URL (?ano=2026); ausente ou inválido → ano corrente. */
 function anoDaUrl(valor: string): number {
@@ -301,13 +302,9 @@ export default function Metas() {
             rotulo: "Plano de contas",
             tipo: "combobox",
             placeholder: "Todas as categorias",
-            // Mesmas linhas da planilha: só planos ativos, na ordem tipo → categoria → subcategoria.
-            opcoes: planoContas
-                .filter((p) => p.ativo && TIPO_ORDER.includes(p.tipo))
-                .sort((a, b) =>
-                    TIPO_ORDER.indexOf(a.tipo) - TIPO_ORDER.indexOf(b.tipo)
-                    || collator.compare(a.categoria, b.categoria)
-                    || collator.compare(a.subcategoria ?? "", b.subcategoria ?? ""))
+            // Mesmas linhas da planilha: só planos ativos, na ordem do Plano de Contas
+            // (tipo → categoria na ordem manual → subcategoria alfabética).
+            opcoes: ordenarPlanoContas(planoContas.filter((p) => p.ativo && TIPO_ORDER.includes(p.tipo)))
                 .map((p) => ({
                     valor: String(p.id),
                     rotulo: p.subcategoria ? `${p.categoria} / ${p.subcategoria}` : p.categoria,
@@ -419,7 +416,7 @@ export default function Metas() {
         const result = new Map<string, Map<string, PlanoConta[]>>();
         TIPO_ORDER.forEach((t) => result.set(t, new Map()));
 
-        for (const pc of planoContas) {
+        for (const pc of ordenarPlanoContas(planoContas)) {
             if (!pc.ativo) continue;
             const catMap = result.get(pc.tipo);
             if (!catMap) continue;

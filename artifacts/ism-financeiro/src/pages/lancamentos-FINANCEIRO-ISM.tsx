@@ -27,6 +27,7 @@ import {useConfirm} from "@/hooks/use-confirm";
 import {invalidateRelated} from "@/App";
 import {RequiresPermission} from "@/components/auth/requires-permission";
 import {PERM} from "@/lib/permissoes";
+import {ordenarPlanoContas} from "@/lib/plano-contas-regras";
 import {hojeIsoLocal} from "@/lib/datas";
 
 type Lancamento = {
@@ -168,7 +169,13 @@ function statusFiltroParaApi(valor: string): string {
 
 type ContaOpcao = { id: number; nome: string };
 type ParceiroOpcao = { id: number; nome: string; tipo_pessoa?: string | null };
-type PlanoContaOpcao = { id: number; categoria: string; subcategoria: string | null };
+type PlanoContaOpcao = {
+    id: number;
+    tipo?: string;
+    categoria: string;
+    subcategoria: string | null;
+    ordem_categoria?: number;
+};
 type DepartamentoOpcao = { id: number; nome: string };
 type CentroCustoOpcao = { id: number; nome: string; departamento_id: number | null };
 
@@ -246,7 +253,8 @@ export default function Lancamentos() {
             rotulo: "Plano de contas",
             tipo: "combobox",
             placeholder: "Todas as categorias",
-            opcoes: planoContas.map((p) => ({
+            // Mesma ordem da tela Plano de Contas.
+            opcoes: ordenarPlanoContas(planoContas).map((p) => ({
                 valor: String(p.id),
                 rotulo: p.subcategoria ? `${p.categoria} / ${p.subcategoria}` : p.categoria,
                 grupo: p.categoria,

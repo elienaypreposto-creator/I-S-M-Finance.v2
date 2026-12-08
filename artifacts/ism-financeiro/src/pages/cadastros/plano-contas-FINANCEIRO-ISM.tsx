@@ -4,15 +4,19 @@ import {useForm, useWatch, Controller} from "react-hook-form";
 import {zodResolver} from "@hookform/resolvers/zod";
 import {z} from "zod";
 import {PageHeader} from "@/components/shared/page-header";
-import {Plus, Lock, ChevronDown, ChevronUp} from "lucide-react";
+import {Plus, Lock, ChevronDown, ChevronUp, ArrowUp, ArrowDown} from "lucide-react";
 import {limparNome, normalizarNome} from "@/lib/nomes";
 import {
     MAX_SUBCATEGORIA,
     MENSAGEM_MAX_SUBCATEGORIA,
     acharPlanoDuplicado,
+    agruparPorCategoria,
     categoriaExistente,
     grupoDreCompativel,
+    moverCategoria,
 } from "@/lib/plano-contas-regras";
+import {useAuth} from "@/hooks/use-auth";
+import {PERM} from "@/lib/permissoes";
 import {BotaoEditar, BotaoExcluir} from "@/components/shared/botoes-acao";
 import {useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {useToast} from "@/hooks/use-toast";
@@ -63,6 +67,8 @@ type PlanoConta = {
     subcategoria: string | null;
     grupo_dre: string | null;
     ativo: boolean;
+    /** Posição da categoria no tipo (ordem manual); igual em todas as linhas da categoria. */
+    ordem_categoria: number;
 };
 
 // Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita, custo, despesa).
@@ -82,9 +88,6 @@ const ROTULO_CURTO_GRUPO_DRE: Record<string, string> = {
     despesa: "Despesa",
     fora: "Fora da DRE",
 };
-
-// Comparador alfabético
-const collator = new Intl.Collator("pt-BR", {sensitivity: "base"});
 
 const planoContaFormSchema = z.object({
     tipo: z.enum(["receita", "custo", "despesa"], {
@@ -329,6 +332,8 @@ export default function PlanoContas() {
     const queryClient = useQueryClient();
     const {toast} = useToast();
     const {confirm, ConfirmDialogProps} = useConfirm();
+    const {hasPermission} = useAuth();
+    const podeReordenar = hasPermission(PERM.PLANO_CONTAS_EDITAR);
 
     const [modal, setModal] = useState<{
         open: boolean;
@@ -412,6 +417,44 @@ export default function PlanoContas() {
             });
         }
     });
+
+    // Ordem manual das categorias: grava a sequência inteira do tipo e já mostra na tela.
+    const ordemMutation = useMutation({
+        mutationFn: (dados: { tipo: TipoPlano; categorias: string[] }) =>
+            fetchApiData<PlanoConta[]>("/plano-contas/ordem-categorias", {
+                method: 'PUT',
+                body: JSON.stringify(dados),
+            }),
+        onMutate: async ({tipo, categorias}) => {
+            const chave = tenantQueryKey('plano-contas');
+            await queryClient.cancelQueries({queryKey: chave});
+            const anterior = queryClient.getQueryData<PlanoConta[]>(chave);
+            const posicao = new Map(categorias.map((c, i) => [normalizarNome(c), i + 1]));
+            queryClient.setQueryData<PlanoConta[]>(chave, (lista = []) =>
+                lista.map((c) =>
+                    c.tipo === tipo && posicao.has(normalizarNome(c.categoria))
+                        ? {...c, ordem_categoria: posicao.get(normalizarNome(c.categoria))!}
+                        : c,
+                ),
+            );
+            return {anterior};
+        },
+        onError: (error: Error, _dados, contexto) => {
+            if (contexto?.anterior) queryClient.setQueryData(tenantQueryKey('plano-contas'), contexto.anterior);
+            toast({variant: 'destructive', title: 'Erro ao reordenar', description: error.message});
+        },
+        onSettled: () => {
+            // Comboboxes de lançamento, conciliação, metas etc. usam a mesma ordem.
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas')});
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas-modal')});
+            queryClient.invalidateQueries({queryKey: tenantQueryKey('plano-contas-filtro')});
+        },
+    });
+
+    const handleMoverCategoria = (tipo: TipoPlano, categorias: string[], indice: number, delta: -1 | 1) => {
+        const nova = moverCategoria(categorias, indice, delta);
+        if (nova) ordemMutation.mutate({tipo, categorias: nova});
+    };
 
     const handleCreate = (tipoDef?: string) => {
         setModal(prev => ({
@@ -515,33 +558,19 @@ export default function PlanoContas() {
         setCatsAbertas((prev) => ({...prev, [key]: prev[key] === false}));
     };
 
-    // Agrupa por categoria normalizada (mesma regra da duplicata: sem caixa/acento/espaços)
-    const groupByCategoriaOrdenado = (items: PlanoConta[]) => {
-        const grouped: Record<string, { label: string; items: PlanoConta[] }> = {};
-
-        items.forEach(item => {
-            const key = normalizarNome(item.categoria);
-            const labelLimpo = limparNome(item.categoria);
-            if (!grouped[key]) {
-                grouped[key] = {label: labelLimpo, items: []};
-            }
-            grouped[key].items.push(item);
-        });
-
-        Object.values(grouped).forEach(group => {
-            group.items.sort((a, b) =>
-                collator.compare((a.subcategoria || "").trim(), (b.subcategoria || "").trim())
-            );
-        });
-
-        return Object.values(grouped)
-            .sort((a, b) => collator.compare(a.label, b.label))
-            .map(group => [group.label, group.items] as [string, PlanoConta[]]);
-    };
+    // Agrupa por categoria normalizada (mesma regra da duplicata: sem caixa/acento/espaços):
+    // categorias na ordem manual, subcategorias em ordem alfabética.
+    const groupByCategoriaOrdenado = (items: PlanoConta[]) =>
+        agruparPorCategoria(items).map((g) => [g.categoria, g.itens] as [string, PlanoConta[]]);
 
     const renderSection = (title: string, tipoCode: string, colorConfig: any, items: PlanoConta[], tipoDef: TipoPlano) => {
         const groupedEntries = groupByCategoriaOrdenado(items);
         const tipoAberto = tiposAbertos[tipoDef];
+        // Reordenar mexe na sequência completa do tipo: com busca a lista visível é parcial.
+        const reordenavel = podeReordenar && !busca;
+        const categoriasDoTipo = reordenavel
+            ? agruparPorCategoria(contas.filter((c) => c.tipo === tipoDef)).map((g) => g.categoria)
+            : [];
 
         return (
             <div className={`glass-panel rounded-2xl overflow-hidden ${colorConfig.border}`}>
@@ -571,8 +600,10 @@ export default function PlanoContas() {
                             {busca ? 'Nenhum resultado para os filtros aplicados.' : 'Nenhuma categoria cadastrada'}
                         </div>
                     ) : (
-                        groupedEntries.map(([categoria, subcontas]) => {
+                        groupedEntries.map(([categoria, subcontas], indiceCategoria) => {
                             const catAberta = isCatAberta(tipoDef, categoria);
+                            const ehPrimeira = indiceCategoria === 0;
+                            const ehUltima = indiceCategoria === groupedEntries.length - 1;
                             return (
                             <div key={categoria} className="space-y-1">
                                 <div
@@ -588,13 +619,39 @@ export default function PlanoContas() {
                                             : <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground"/>}
                                         {categoria}
                                     </button>
-                                    <button
-                                        onClick={() => handleAddSubcategoria(categoria, tipoDef)}
-                                        title="Adicionar subcategoria"
-                                        className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
-                                    >
-                                        <Plus className="w-3.5 h-3.5"/>
-                                    </button>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                        {reordenavel && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoverCategoria(tipoDef, categoriasDoTipo, indiceCategoria, -1)}
+                                                    disabled={ehPrimeira || ordemMutation.isPending}
+                                                    title="Mover categoria para cima"
+                                                    aria-label={`Mover a categoria ${categoria} para cima`}
+                                                    className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all disabled:opacity-30 disabled:pointer-events-none"
+                                                >
+                                                    <ArrowUp aria-hidden="true" className="w-3.5 h-3.5"/>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoverCategoria(tipoDef, categoriasDoTipo, indiceCategoria, 1)}
+                                                    disabled={ehUltima || ordemMutation.isPending}
+                                                    title="Mover categoria para baixo"
+                                                    aria-label={`Mover a categoria ${categoria} para baixo`}
+                                                    className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all disabled:opacity-30 disabled:pointer-events-none"
+                                                >
+                                                    <ArrowDown aria-hidden="true" className="w-3.5 h-3.5"/>
+                                                </button>
+                                            </>
+                                        )}
+                                        <button
+                                            onClick={() => handleAddSubcategoria(categoria, tipoDef)}
+                                            title="Adicionar subcategoria"
+                                            className="p-1 rounded text-muted-foreground/70 hover:text-white hover:bg-white/10 transition-all"
+                                        >
+                                            <Plus className="w-3.5 h-3.5"/>
+                                        </button>
+                                    </div>
                                 </div>
                                 {catAberta && subcontas.map(cat => (
                                     <div key={cat.id}
