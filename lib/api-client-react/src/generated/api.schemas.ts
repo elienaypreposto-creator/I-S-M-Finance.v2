@@ -356,7 +356,6 @@ export type CreatePlanoContaItemTipo =
 
 export const CreatePlanoContaItemTipo = {
   receita: "receita",
-  custo: "custo",
   despesa: "despesa",
 } as const;
 

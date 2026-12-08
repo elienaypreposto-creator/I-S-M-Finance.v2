@@ -10,10 +10,12 @@ import {
     MAX_SUBCATEGORIA,
     MENSAGEM_MAX_SUBCATEGORIA,
     acharPlanoDuplicado,
+    TIPOS_PLANO,
     agruparPorCategoria,
     categoriaExistente,
     grupoDreCompativel,
     moverCategoria,
+    type TipoPlano,
 } from "@/lib/plano-contas-regras";
 import {useAuth} from "@/hooks/use-auth";
 import {PERM} from "@/lib/permissoes";
@@ -46,7 +48,7 @@ import {
     type DefinicaoFiltro,
 } from "@/components/shared/filtros";
 
-// Filtros da tela (ISMF-33): valores reais do campo `tipo` do plano de contas.
+// Filtros da tela (ISMF-33): valores do campo `tipo` do plano de contas (só receita e despesa).
 const DEFINICOES_FILTROS: DefinicaoFiltro[] = [
     {
         chave: "tipo",
@@ -54,7 +56,6 @@ const DEFINICOES_FILTROS: DefinicaoFiltro[] = [
         tipo: "multi",
         opcoes: [
             {valor: "receita", rotulo: "Receita"},
-            {valor: "custo", rotulo: "Custo"},
             {valor: "despesa", rotulo: "Despesa"},
         ],
     },
@@ -71,7 +72,8 @@ type PlanoConta = {
     ordem_categoria: number;
 };
 
-// Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita, custo, despesa).
+// Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita ou despesa).
+// "Custo dos serviços prestados" é linha da DRE de uma despesa (não existe mais tipo custo).
 const ROTULO_GRUPO_DRE_AUTOMATICO = "Automático (segue o tipo)";
 const OPCOES_GRUPO_DRE = [
     {value: "", label: ROTULO_GRUPO_DRE_AUTOMATICO},
@@ -90,7 +92,7 @@ const ROTULO_CURTO_GRUPO_DRE: Record<string, string> = {
 };
 
 const planoContaFormSchema = z.object({
-    tipo: z.enum(["receita", "custo", "despesa"], {
+    tipo: z.enum(TIPOS_PLANO, {
         required_error: "Selecione o tipo.",
         invalid_type_error: "Tipo inválido.",
     }),
@@ -208,7 +210,6 @@ function FormModal({
                                         onChange={(v) => handleTipoChange(v, field.onChange)}
                                         opcoes={[
                                             {value: "receita", label: "Receita"},
-                                            {value: "custo", label: "Custo"},
                                             {value: "despesa", label: "Despesa"},
                                         ]}
                                     />
@@ -349,10 +350,8 @@ export default function PlanoContas() {
         lockedCategoria: false,
     });
 
-    type TipoPlano = "receita" | "custo" | "despesa";
     const [tiposAbertos, setTiposAbertos] = useState<Record<TipoPlano, boolean>>({
         receita: true,
-        custo: true,
         despesa: true,
     });
     const [catsAbertas, setCatsAbertas] = useState<Record<string, boolean>>({});
@@ -528,7 +527,7 @@ export default function PlanoContas() {
         });
     };
 
-    // ── Filtros na URL (?tipo=receita,custo&q=) aplicados no navegador ──
+    // ── Filtros na URL (?tipo=receita,despesa&q=) aplicados no navegador ──
     const filtros = useFiltrosNaUrl(DEFINICOES_FILTROS);
     const busca = filtros.ler("q");
     const filtroTipo = filtros.valores.tipo;
@@ -540,12 +539,11 @@ export default function PlanoContas() {
     );
 
     const receitas = contasFiltradas.filter(c => c.tipo === 'receita');
-    const custos = contasFiltradas.filter(c => c.tipo === 'custo');
     const despesas = contasFiltradas.filter(c => c.tipo === 'despesa');
 
     const totalVisivel = contasFiltradas.filter((c) => casaMulti(filtroTipo, c.tipo)).length;
     const temFiltroOuBusca = filtros.contagem > 0 || Boolean(busca);
-    const nenhumTipoVisivel = !(['receita', 'custo', 'despesa'] as TipoPlano[]).some(tipoVisivel);
+    const nenhumTipoVisivel = !TIPOS_PLANO.some(tipoVisivel);
     const anuncio = isLoading
         ? ''
         : `${totalVisivel} ${totalVisivel === 1 ? 'item do plano de contas encontrado' : 'itens do plano de contas encontrados'}`;
@@ -706,7 +704,7 @@ export default function PlanoContas() {
 
             <PageHeader
                 title="Plano de Contas"
-                description="Estrutura hierárquica de categorias financeiras para receitas, custos e despesas"
+                description="Estrutura hierárquica de categorias financeiras para receitas e despesas"
                 actions={
                     <button onClick={() => handleCreate()}
                             className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl text-sm font-medium transition-all shadow-lg shadow-primary/25">
@@ -749,7 +747,7 @@ export default function PlanoContas() {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {tipoVisivel('receita') && renderSection('Receitas (+)', '1.0', {
                     border: 'border-teal-500/20',
                     bg: 'bg-teal-500/20',
@@ -759,16 +757,7 @@ export default function PlanoContas() {
                     textBadge: 'text-teal-300'
                 }, receitas, 'receita')}
 
-                {tipoVisivel('custo') && renderSection('Custos (-)', '2.0', {
-                    border: 'border-blue-500/20',
-                    bg: 'bg-blue-500/20',
-                    borderHeader: 'border-blue-500/30',
-                    text: 'text-blue-400',
-                    bgBadge: 'bg-blue-500/20',
-                    textBadge: 'text-blue-300'
-                }, custos, 'custo')}
-
-                {tipoVisivel('despesa') && renderSection('Despesas (-)', '3.0', {
+                {tipoVisivel('despesa') && renderSection('Despesas (-)', '2.0', {
                     border: 'border-orange-500/20',
                     bg: 'bg-orange-500/20',
                     borderHeader: 'border-orange-500/30',

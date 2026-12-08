@@ -7,7 +7,7 @@ import { empresasTable } from "./empresas";
 export const planoContasTable = pgTable("plano_contas", {
   id: serial("id").primaryKey(),
   empresa_id: integer("empresa_id").references(() => empresasTable.id).notNull(),
-  tipo: text("tipo").notNull(), // receita, custo, despesa
+  tipo: text("tipo").notNull(), // receita ou despesa ("custo" convertido em despesa na migration 0039)
   categoria: text("categoria").notNull(),
   subcategoria: text("subcategoria"),
   codigo: text("codigo"),

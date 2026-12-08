@@ -678,7 +678,7 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
     });
 
     // Só categorias da natureza do lançamento (a receber -> receita; a pagar ->
-    // custo/despesa), mantendo a já salva e a selecionada mesmo fora do filtro.
+    // despesa), mantendo a já salva e a selecionada mesmo fora do filtro.
     const planoContaId = watch("plano_conta_id");
     const planoContasDoLancamento = planoContasDoTipo(planoContas, tipo, [
         planoContaId,
@@ -997,7 +997,7 @@ export function LancamentoModal({onClose, onSaved, editItem, prefill}: Lancament
                                         {planoForaDoTipo && (
                                             <p className="text-[0.75em] text-yellow-300 mt-[0.3em]">
                                                 Categoria de {planoForaDoTipo.tipo} num lançamento a {tipo === "CR" ? "receber" : "pagar"}:
-                                                o normal é {tipo === "CR" ? "uma receita" : "um custo ou despesa"}.
+                                                o normal é {tipo === "CR" ? "uma receita" : "uma despesa"}.
                                             </p>
                                         )}
                                     </div>

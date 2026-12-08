@@ -69,7 +69,7 @@ type MetaItem = {
     plano_conta_id: number;
     categoria: string | null;
     subcategoria?: string | null;
-    /** Tipo da conta do plano: receita, custo ou despesa. */
+    /** Tipo da conta do plano: receita ou despesa (custo só em cadastro antigo). */
     tipo?: TipoCategoria | null;
     mes: number;
     valor_projetado: number;
@@ -550,7 +550,7 @@ export default function MetasRelatorio() {
                                 dinheiro={dinheiro}
                             />
                             <CardGrupo
-                                titulo="Despesas (custos + despesas)"
+                                titulo="Despesas"
                                 icone={<TrendingDown className="w-5 h-5 text-rose-400"/>}
                                 bloco={despesas}
                                 rotuloPct="consumido"
@@ -691,7 +691,7 @@ export default function MetasRelatorio() {
                                     </thead>
                                     <tbody className="divide-y divide-white/5">
                                     {secaoGrupo(receitas, "Receitas", "% atingido", "text-teal-300")}
-                                    {secaoGrupo(despesas, "Despesas", "custos + despesas · % consumido", "text-rose-300")}
+                                    {secaoGrupo(despesas, "Despesas", "% consumido", "text-rose-300")}
                                     {semMeta.length > 0 && (
                                         <>
                                             {cabecalhoSecao("Sem meta", "realizado sem orçamento no período, fora do %", "text-white/70")}

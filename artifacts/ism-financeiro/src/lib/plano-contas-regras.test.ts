@@ -7,6 +7,7 @@ import {
     grupoDreCompativel,
     GRUPOS_DRE_POR_TIPO,
     moverCategoria,
+    TIPOS_PLANO,
     ordenarPlanoContas,
 } from "./plano-contas-regras.ts";
 
@@ -19,10 +20,15 @@ describe("plano de contas — coerência tipo × linha da DRE", () => {
         assert.equal(grupoDreCompativel("receita", "fora"), true);
     });
 
-    it("custo e despesa não podem ir para Receita bruta", () => {
+    it("despesa não pode ir para Receita bruta; pode ir para Custo dos serviços", () => {
         assert.equal(grupoDreCompativel("despesa", "receita"), false);
-        assert.equal(grupoDreCompativel("custo", "receita"), false);
         assert.equal(grupoDreCompativel("despesa", "deducao"), true);
+        assert.equal(grupoDreCompativel("despesa", "custo"), true);
+    });
+
+    it("só receita e despesa são tipos do plano (custo saiu)", () => {
+        assert.deepEqual([...TIPOS_PLANO], ["receita", "despesa"]);
+        assert.deepEqual(Object.keys(GRUPOS_DRE_POR_TIPO), ["receita", "despesa"]);
     });
 
     it("vazio (segue o tipo) é sempre aceito", () => {
@@ -50,7 +56,7 @@ describe("plano de contas — duplicata", () => {
 
     it("categoriaExistente devolve a grafia já cadastrada", () => {
         assert.equal(categoriaExistente(contas, "despesa", "SAUDE"), "Saúde");
-        assert.equal(categoriaExistente(contas, "custo", "Saúde"), undefined);
+        assert.equal(categoriaExistente(contas, "receita", "Saúde"), undefined);
     });
 });
 

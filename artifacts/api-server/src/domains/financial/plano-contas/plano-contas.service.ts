@@ -13,7 +13,7 @@ import {
 } from "./plano-contas-regras";
 import type {CreatePlanoContaBody, OrdemCategoriasBody, UpdatePlanoContaBody} from "./schemas";
 
-const ROTULO_TIPO: Record<string, string> = {receita: "Receita", custo: "Custo", despesa: "Despesa"};
+const ROTULO_TIPO: Record<string, string> = {receita: "Receita", despesa: "Despesa"};
 
 /** Recusa linha da DRE incoerente com o tipo e conta repetida (sem caixa/acento/espaços). */
 async function validarCadastro(
@@ -25,7 +25,7 @@ async function validarCadastro(
             400,
             "VALIDATION_ERROR",
             `A linha da DRE escolhida não combina com o tipo ${ROTULO_TIPO[alvo.tipo.toLowerCase()] ?? alvo.tipo}. ` +
-            "Receita só entra em Receita bruta ou Fora da DRE; custo e despesa não entram em Receita bruta.",
+            "Receita só entra em Receita bruta ou Fora da DRE; despesa não entra em Receita bruta.",
         );
     }
 
@@ -49,7 +49,7 @@ async function validarCadastro(
 
 export const planoContasService = {
     /**
-     * Ordem de todas as listas de plano de contas: tipo (receitas, custos, despesas),
+     * Ordem de todas as listas de plano de contas: tipo (receitas, despesas; custo é legado),
      * categoria na ordem manual da empresa e subcategoria em ordem alfabética.
      */
     async list(empresaId: number) {

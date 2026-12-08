@@ -1,6 +1,11 @@
 import {limparNome, normalizarNome} from "./nomes";
 
-export type TipoPlano = "receita" | "custo" | "despesa";
+/**
+ * Tipos do plano de contas: só receita e despesa. As contas de custo viraram
+ * despesa com linha da DRE "Custo dos serviços prestados" (migration 0039).
+ */
+export const TIPOS_PLANO = ["receita", "despesa"] as const;
+export type TipoPlano = (typeof TIPOS_PLANO)[number];
 export type GrupoDre = "receita" | "deducao" | "custo" | "despesa" | "fora";
 
 /** Tamanho máximo do nome da subcategoria (mesmo limite da API e do banco). */
@@ -10,12 +15,11 @@ export const MENSAGEM_MAX_SUBCATEGORIA = `A subcategoria pode ter no máximo ${M
 /**
  * Linhas da DRE que fazem sentido para cada tipo de conta (mesma regra da API,
  * api-server/.../plano-contas/plano-contas-regras.ts).
- * Receita é entrada: Receita bruta ou fora da DRE. Custo e despesa são saídas:
- * dedução, custo, despesa ou fora. Sem linha, a conta segue o tipo.
+ * Receita é entrada: Receita bruta ou fora da DRE. Despesa é saída: dedução,
+ * custo dos serviços, despesa ou fora. Sem linha, a conta segue o tipo.
  */
 export const GRUPOS_DRE_POR_TIPO: Record<TipoPlano, readonly GrupoDre[]> = {
     receita: ["receita", "fora"],
-    custo: ["deducao", "custo", "despesa", "fora"],
     despesa: ["deducao", "custo", "despesa", "fora"],
 };
 

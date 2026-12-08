@@ -22,8 +22,8 @@ describe("plano-contas-regras — coerência tipo × linha da DRE", () => {
         assert.equal(grupoDreCompativel("receita", "deducao"), false);
     });
 
-    it("custo e despesa não entram em Receita bruta", () => {
-        for (const tipo of ["custo", "despesa", "Despesa"]) {
+    it("despesa não entra em Receita bruta; pode ir para dedução, custo, despesa ou fora", () => {
+        for (const tipo of ["despesa", "Despesa"]) {
             assert.equal(grupoDreCompativel(tipo, "receita"), false);
             for (const grupo of ["deducao", "custo", "despesa", "fora"]) {
                 assert.equal(grupoDreCompativel(tipo, grupo), true, `${tipo} → ${grupo}`);
@@ -65,12 +65,12 @@ describe("plano-contas-regras — conta duplicada", () => {
     });
 
     it("mesmo nome em outro tipo não é duplicata", () => {
-        assert.equal(acharPlanoDuplicado(contas, {tipo: "custo", categoria: "Saúde", subcategoria: null}), undefined);
+        assert.equal(acharPlanoDuplicado(contas, {tipo: "receita", categoria: "Saúde", subcategoria: null}), undefined);
     });
 
     it("categoriaExistente devolve a grafia já cadastrada no mesmo tipo", () => {
         assert.equal(categoriaExistente(contas, "despesa", "SAUDE "), "Saúde");
-        assert.equal(categoriaExistente(contas, "custo", "Saúde"), undefined);
+        assert.equal(categoriaExistente(contas, "receita", "Saúde"), undefined);
     });
 });
 

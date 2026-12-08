@@ -1,6 +1,15 @@
 import type {GrupoDre} from "../../../utils/dre";
 import {normalizarNome} from "../../../utils/nomes";
 
+/**
+ * Tipos aceitos em conta nova ou editada. "custo" saiu (migration 0039 converteu
+ * as contas de custo em despesa com linha da DRE = custo); a leitura de um
+ * registro antigo com tipo custo continua funcionando.
+ */
+export const TIPOS_PLANO = ["receita", "despesa"] as const;
+export type TipoPlano = (typeof TIPOS_PLANO)[number];
+export const MENSAGEM_TIPO_PLANO = "Tipo inválido. Use receita ou despesa.";
+
 /** Tamanho máximo do nome da subcategoria (mesmo limite da tela e do banco). */
 export const MAX_SUBCATEGORIA = 100;
 export const MENSAGEM_MAX_SUBCATEGORIA = `A subcategoria pode ter no máximo ${MAX_SUBCATEGORIA} caracteres.`;
@@ -9,13 +18,12 @@ export const MENSAGEM_MAX_SUBCATEGORIA = `A subcategoria pode ter no máximo ${M
  * Linhas da DRE que fazem sentido para cada tipo de conta.
  *
  * Receita é entrada: só entra em "Receita bruta" ou fica fora da DRE.
- * Custo e despesa são saídas: podem ir para dedução, custo, despesa ou fora
+ * Despesa é saída: pode ir para dedução, custo dos serviços, despesa ou fora
  * (ex.: imposto sobre faturamento lançado como despesa vai para Dedução).
  * Sem linha (null) a conta segue o tipo, então sempre é coerente.
  */
 export const GRUPOS_DRE_POR_TIPO: Record<string, readonly GrupoDre[]> = {
     receita: ["receita", "fora"],
-    custo: ["deducao", "custo", "despesa", "fora"],
     despesa: ["deducao", "custo", "despesa", "fora"],
 };
 

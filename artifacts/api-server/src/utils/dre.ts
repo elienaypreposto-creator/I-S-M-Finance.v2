@@ -2,7 +2,8 @@
  * Linhas da DRE gerencial.
  *
  * Cada conta do plano diz em que linha entra (`plano_contas.grupo_dre`). Sem grupo
- * explícito, vale o tipo da conta (receita, custo, despesa). Sem plano, vale a
+ * explícito, vale o tipo da conta (receita ou despesa; "custo" de cadastro antigo
+ * ainda vai para a linha de custo). Sem plano, vale a
  * natureza do título: entrada é receita, saída é despesa.
  * "fora" = movimento que não é resultado (empréstimo, aporte, investimento,
  * retenção de terceiros repassada) e não entra na DRE.

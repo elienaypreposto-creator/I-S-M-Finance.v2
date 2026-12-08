@@ -565,7 +565,7 @@ export const GetPlanoContasResponse = zod.array(GetPlanoContasResponseItem);
 export const createPlanoContaItemBodySubcategoriaMax = 100;
 
 export const CreatePlanoContaItemBody = zod.object({
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().max(createPlanoContaItemBodySubcategoriaMax).optional(),
   codigo: zod.string().optional(),

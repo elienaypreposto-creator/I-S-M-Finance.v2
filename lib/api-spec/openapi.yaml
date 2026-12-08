@@ -2077,6 +2077,7 @@ components:
           type: integer
         tipo:
           type: string
+          # "custo" só em leitura de cadastro antigo (migration 0039 converteu em despesa).
           enum: [ receita, custo, despesa ]
         categoria:
           type: string
@@ -2096,7 +2097,7 @@ components:
       properties:
         tipo:
           type: string
-          enum: [ receita, custo, despesa ]
+          enum: [ receita, despesa ]
         categoria:
           type: string
         subcategoria:

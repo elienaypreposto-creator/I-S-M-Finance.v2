@@ -274,6 +274,13 @@
       "when": 1790168900000,
       "tag": "0038_plano_contas_ordem_categoria",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1790169000000,
+      "tag": "0039_plano_contas_custo_vira_despesa",
+      "breakpoints": true
     }
   ]
 }
