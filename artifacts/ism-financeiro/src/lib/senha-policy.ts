@@ -64,3 +64,29 @@ export function avaliarSenha(senha: string, ctx: SenhaContexto = {}) {
 
     return {regras, valida, nivel, erro: regras.find((r) => !r.ok)?.erro ?? null};
 }
+
+export interface ErrosSenhaOpcional {
+    senha?: string;
+    confirmarSenha?: string;
+}
+
+/**
+ * Senha opcional que o admin define no Novo Usuário. Vazia = fluxo do código por e-mail.
+ * Preenchida = mesmas regras do backend, com o nome/e-mail do usuário que está sendo criado
+ * (não os de quem está logado), e a confirmação precisa ser igual.
+ */
+export function errosSenhaOpcional(senha: string | undefined, confirmacao: string | undefined, ctx: SenhaContexto): ErrosSenhaOpcional {
+    const s = senha ?? "";
+    const c = confirmacao ?? "";
+    if (s === "") {
+        return c === "" ? {} : {confirmarSenha: "Preencha a senha ou apague a confirmação."};
+    }
+    // O backend trata senha só de espaços como "sem senha" e mandaria o código por e-mail.
+    if (s.trim() === "") return {senha: "A senha não pode ter só espaços."};
+
+    const erros: ErrosSenhaOpcional = {};
+    const r = avaliarSenha(s, ctx);
+    if (!r.valida && r.erro) erros.senha = r.erro;
+    if (s !== c) erros.confirmarSenha = c === "" ? "Repita a senha para confirmar." : "As senhas não coincidem.";
+    return erros;
+}
