@@ -11,7 +11,7 @@ export const planoContasTable = pgTable("plano_contas", {
   categoria: text("categoria").notNull(),
   subcategoria: text("subcategoria"),
   codigo: text("codigo"),
-  // Linha da DRE: receita, deducao, custo, despesa ou fora. NULL = segue o tipo.
+  // Linha da DRE: receita, deducao, despesa ou fora. NULL = segue o tipo. Sem custo (migration 0039).
   grupo_dre: text("grupo_dre"),
   // Posição da categoria dentro do tipo (ordem manual da tela). Todas as linhas da
   // mesma categoria guardam o mesmo número; subcategorias seguem a ordem alfabética.
@@ -22,7 +22,7 @@ export const planoContasTable = pgTable("plano_contas", {
 }, (table) => [
   check(
     "plano_contas_grupo_dre_valido",
-    sql`${table.grupo_dre} IS NULL OR ${table.grupo_dre} IN ('receita', 'deducao', 'custo', 'despesa', 'fora')`,
+    sql`${table.grupo_dre} IS NULL OR ${table.grupo_dre} IN ('receita', 'deducao', 'despesa', 'fora')`,
   ),
   // Migration 0037: NOT VALID (não reprova cadastro antigo), vale para toda gravação nova.
   check(

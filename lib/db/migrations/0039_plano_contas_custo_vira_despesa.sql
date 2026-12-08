@@ -1,11 +1,8 @@
--- Plano de contas só com Receitas e Despesas: as contas do tipo "custo" viram "despesa".
--- Para a DRE Gerencial não mudar, quem seguia o tipo (grupo_dre NULL) passa a ter
--- grupo_dre = 'custo' e continua na linha "(-) CUSTO DOS SERVIÇOS PRESTADOS".
--- Quem já tinha grupo_dre definido mantém o seu.
-UPDATE "plano_contas"
-SET "grupo_dre" = 'custo'
-WHERE lower("tipo") = 'custo'
-  AND "grupo_dre" IS NULL;--> statement-breakpoint
+-- Plataforma só com Receitas e Despesas: "custo" sai do plano de contas e da DRE.
+-- As contas do tipo "custo" viram "despesa" e a linha da DRE que dizia "custo" deixa de
+-- existir: quem estava nela passa a seguir o tipo despesa (grupo_dre NULL) e soma em
+-- "(-) DESPESAS". Idempotente: rodar de novo não acha mais nada para mudar.
+--
 -- Ordem das categorias que chegam em Despesas: categoria com o mesmo nome (sem caixa,
 -- acento ou espaços) de uma despesa existente entra no grupo dela; as demais vão para
 -- o fim das despesas, na ordem em que estavam em Custos.
@@ -61,4 +58,14 @@ SET "tipo"            = 'despesa',
     "ordem_categoria" = destino.ordem,
     "updated_at"      = now()
 FROM destino
-WHERE destino.id = pc.id;
+WHERE destino.id = pc.id;--> statement-breakpoint
+-- Linha "custo" da DRE: conta de despesa volta a seguir o tipo; outra (não deveria
+-- existir, a API só aceitava custo em saída) vai explicitamente para despesa.
+UPDATE "plano_contas"
+SET "grupo_dre"  = CASE WHEN lower("tipo") = 'despesa' THEN NULL ELSE 'despesa' END,
+    "updated_at" = now()
+WHERE "grupo_dre" = 'custo';--> statement-breakpoint
+ALTER TABLE "plano_contas" DROP CONSTRAINT IF EXISTS "plano_contas_grupo_dre_valido";--> statement-breakpoint
+ALTER TABLE "plano_contas"
+    ADD CONSTRAINT "plano_contas_grupo_dre_valido"
+        CHECK ("grupo_dre" IS NULL OR "grupo_dre" IN ('receita', 'deducao', 'despesa', 'fora'));
