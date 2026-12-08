@@ -1,0 +1,14 @@
+# Normaliza API_UPSTREAM antes do envsubst do nginx (roda em /docker-entrypoint.d/).
+# O nginx.conf já põe o "http://" na frente, então aqui fica só host:porta:
+#   http://fin-api:5000/  ->  fin-api:5000
+#   fin-api               ->  fin-api:5000
+API_UPSTREAM="${API_UPSTREAM:-fin-api:5000}"
+API_UPSTREAM="${API_UPSTREAM#http://}"
+API_UPSTREAM="${API_UPSTREAM#https://}"
+API_UPSTREAM="${API_UPSTREAM%%/*}"
+case "$API_UPSTREAM" in
+    *:*) ;;
+    *) API_UPSTREAM="${API_UPSTREAM}:5000" ;;
+esac
+export API_UPSTREAM
+echo "05-api-upstream: API_UPSTREAM=${API_UPSTREAM}"
