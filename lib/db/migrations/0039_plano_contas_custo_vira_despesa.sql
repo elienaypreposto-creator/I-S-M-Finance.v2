@@ -3,14 +3,17 @@
 -- existir: quem estava nela passa a seguir o tipo despesa (grupo_dre NULL) e soma em
 -- "(-) DESPESAS". Idempotente: rodar de novo não acha mais nada para mudar.
 --
--- Ordem das categorias que chegam em Despesas: categoria com o mesmo nome (sem caixa,
--- acento ou espaços) de uma despesa existente entra no grupo dela; as demais vão para
--- o fim das despesas, na ordem em que estavam em Custos.
+-- Ordem das categorias em Despesas depois da fusão: ordem de adição, como no backfill
+-- da 0038. Categoria de custo com o mesmo nome (sem caixa, acento ou espaços) de uma
+-- despesa vira a mesma categoria; cada categoria fica na posição da sua primeira linha
+-- (menor created_at; menor id desempata) entre custos e despesas da empresa.
+-- Só mexe nas empresas que ainda têm conta de custo (rodar de novo não acha nenhuma).
+-- 0038 e 0039 sobem juntas: não há ordem manual de despesas a preservar aqui.
 WITH chave AS (
     SELECT id,
            empresa_id,
            lower("tipo") AS tipo,
-           "ordem_categoria",
+           created_at,
            lower(translate(
                    regexp_replace(btrim("categoria"), '\s+', ' ', 'g'),
                    'ÁÀÂÃÄÅáàâãäåÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
@@ -19,46 +22,29 @@ WITH chave AS (
     FROM "plano_contas"
     WHERE lower("tipo") IN ('custo', 'despesa')
 ),
-despesa_existente AS (
-    SELECT empresa_id, nome, min("ordem_categoria") AS ordem
-    FROM chave
-    WHERE tipo = 'despesa'
-    GROUP BY empresa_id, nome
+empresas_com_custo AS (
+    SELECT DISTINCT empresa_id FROM chave WHERE tipo = 'custo'
 ),
-fim_despesas AS (
-    SELECT empresa_id, max("ordem_categoria") AS ultima
-    FROM chave
-    WHERE tipo = 'despesa'
-    GROUP BY empresa_id
-),
-custo_novo AS (
-    SELECT c.empresa_id, c.nome, min(c."ordem_categoria") AS ordem_em_custos
+categoria AS (
+    SELECT c.empresa_id, c.nome, min(c.created_at) AS criada_em, min(c.id) AS primeiro_id
     FROM chave c
-    WHERE c.tipo = 'custo'
-      AND NOT EXISTS (SELECT 1 FROM despesa_existente d WHERE d.empresa_id = c.empresa_id AND d.nome = c.nome)
+    JOIN empresas_com_custo e ON e.empresa_id = c.empresa_id
     GROUP BY c.empresa_id, c.nome
 ),
-custo_posicao AS (
-    SELECT n.empresa_id,
-           n.nome,
-           COALESCE(f.ultima, 0)
-               + dense_rank() OVER (PARTITION BY n.empresa_id ORDER BY n.ordem_em_custos, n.nome COLLATE "C") AS ordem
-    FROM custo_novo n
-    LEFT JOIN fim_despesas f ON f.empresa_id = n.empresa_id
-),
-destino AS (
-    SELECT c.id, COALESCE(d.ordem, p.ordem) AS ordem
-    FROM chave c
-    LEFT JOIN despesa_existente d ON d.empresa_id = c.empresa_id AND d.nome = c.nome
-    LEFT JOIN custo_posicao p ON p.empresa_id = c.empresa_id AND p.nome = c.nome
-    WHERE c.tipo = 'custo'
+ordem AS (
+    SELECT empresa_id,
+           nome,
+           row_number() OVER (PARTITION BY empresa_id ORDER BY criada_em, primeiro_id) AS posicao
+    FROM categoria
 )
 UPDATE "plano_contas" pc
 SET "tipo"            = 'despesa',
-    "ordem_categoria" = destino.ordem,
+    "ordem_categoria" = o.posicao,
     "updated_at"      = now()
-FROM destino
-WHERE destino.id = pc.id;--> statement-breakpoint
+FROM chave c
+JOIN ordem o ON o.empresa_id = c.empresa_id AND o.nome = c.nome
+WHERE c.id = pc.id
+  AND (pc."tipo" <> 'despesa' OR pc."ordem_categoria" <> o.posicao);--> statement-breakpoint
 -- Linha "custo" da DRE: conta de despesa volta a seguir o tipo; outra (não deveria
 -- existir, a API só aceitava custo em saída) vai explicitamente para despesa.
 UPDATE "plano_contas"
