@@ -6,6 +6,8 @@ import {
     categoriaExistente,
     grupoDreCompativel,
     GRUPOS_DRE_POR_TIPO,
+    faixaAlinhada,
+    faixaSobPonteiro,
     reordenarCategorias,
     TIPOS_PLANO,
     ordenarPlanoContas,
@@ -107,5 +109,39 @@ describe("plano de contas — ordem manual das categorias", () => {
         assert.equal(reordenarCategorias(["A", "B", "C"], 1, 1), null);
         assert.equal(reordenarCategorias(["A", "B", "C"], -1, 0), null);
         assert.equal(reordenarCategorias(["A", "B", "C"], 0, 3), null);
+    });
+});
+
+describe("alvo do arraste de categorias", () => {
+    // Categorias abertas: alturas bem diferentes, com vão de 16px entre elas.
+    const faixas = [
+        {top: 0, bottom: 300},   // aberta, muitas subcategorias
+        {top: 316, bottom: 356}, // uma subcategoria
+        {top: 372, bottom: 772}, // aberta, muitas subcategorias
+        {top: 788, bottom: 828},
+    ];
+
+    it("ponteiro sobre o cabeçalho da categoria escolhe ela, mesmo com a vizinha mais alta", () => {
+        assert.equal(faixaSobPonteiro(330, faixas), 1);
+        assert.equal(faixaSobPonteiro(380, faixas), 2);
+        assert.equal(faixaSobPonteiro(5, faixas), 0);
+        assert.equal(faixaSobPonteiro(820, faixas), 3);
+    });
+
+    it("no vão entre categorias vale a mais próxima; fora da lista, a ponta", () => {
+        assert.equal(faixaSobPonteiro(303, faixas), 0);
+        assert.equal(faixaSobPonteiro(313, faixas), 1);
+        assert.equal(faixaSobPonteiro(-50, faixas), 0);
+        assert.equal(faixaSobPonteiro(2000, faixas), 3);
+        assert.equal(faixaSobPonteiro(10, []), -1);
+    });
+
+    it("teclado: alinha pelo topo ao subir e pela base ao descer", () => {
+        // prévia de 300px (a 1ª categoria) alinhada pelo topo com a 3ª
+        assert.equal(faixaAlinhada({top: 372, bottom: 672}, faixas), 2);
+        // prévia de 300px alinhada pela base com a 4ª (desceu até o fim)
+        assert.equal(faixaAlinhada({top: 528, bottom: 828}, faixas), 3);
+        assert.equal(faixaAlinhada({top: 0, bottom: 300}, faixas), 0);
+        assert.equal(faixaAlinhada({top: 0, bottom: 10}, []), -1);
     });
 });

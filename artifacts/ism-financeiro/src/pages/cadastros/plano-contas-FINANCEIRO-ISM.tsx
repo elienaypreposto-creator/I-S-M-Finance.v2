@@ -5,12 +5,13 @@ import {
     DndContext,
     DragOverlay,
     KeyboardSensor,
+    MeasuringStrategy,
     PointerSensor,
     TouchSensor,
-    closestCenter,
     useSensor,
     useSensors,
     type Announcements,
+    type CollisionDetection,
     type DragEndEvent,
     type DragStartEvent,
     type ScreenReaderInstructions,
@@ -32,6 +33,8 @@ import {
     agruparPorCategoria,
     categoriaExistente,
     grupoDreCompativel,
+    faixaAlinhada,
+    faixaSobPonteiro,
     reordenarCategorias,
     type TipoPlano,
 } from "@/lib/plano-contas-regras";
@@ -161,6 +164,35 @@ function CategoriaOrdenavel({id, desabilitada, children}: {
         </div>
     );
 }
+
+/**
+ * Onde a categoria vai cair. Com o mouse ou o dedo, é a categoria sob o ponteiro (nos
+ * vãos, a mais próxima), comparada com a posição original de cada uma. O closestCenter
+ * do dnd-kit comparava centros: com categorias abertas de alturas diferentes, o centro
+ * fica longe do cabeçalho e a categoria caía na posição vizinha. Pelo teclado, vale a
+ * categoria alinhada com a prévia (as setas pulam de uma para outra).
+ */
+const colisaoCategorias: CollisionDetection = ({pointerCoordinates, collisionRect, droppableContainers, droppableRects}) => {
+    const alvos = droppableContainers.flatMap((container) => {
+        const rect = droppableRects.get(container.id);
+        return rect ? [{container, rect}] : [];
+    });
+    const faixas = alvos.map(({rect}) => ({top: rect.top, bottom: rect.bottom}));
+    const i = pointerCoordinates
+        ? faixaSobPonteiro(pointerCoordinates.y, faixas)
+        : faixaAlinhada({top: collisionRect.top, bottom: collisionRect.bottom}, faixas);
+    return i < 0 ? [] : [{id: alvos[i].container.id, data: {droppableContainer: alvos[i].container, value: 0}}];
+};
+
+/** Mede as categorias de novo a cada mudança de layout (abrir/fechar, dados recarregados). */
+const MEDICAO_CATEGORIAS = {droppable: {strategy: MeasuringStrategy.Always}};
+
+/**
+ * A página só rola sozinha com o ponteiro colado na borda (8% da janela, ~70px). No padrão
+ * do dnd-kit (20%, ~180px numa janela de 900px) a página rolava com o ponteiro parado sobre
+ * uma categoria do alto da tela e ela caía na posição vizinha.
+ */
+const ROLAGEM_CATEGORIAS = {threshold: {x: 0, y: 0.08}};
 
 /** Textos do leitor de tela do dnd-kit em português, com a posição na lista. */
 function acessibilidadeCategorias(ids: string[], nomes: Map<string, string>): {
@@ -765,7 +797,9 @@ export default function PlanoContas() {
                         reordenavel ? (
                         <DndContext
                             sensors={sensores}
-                            collisionDetection={closestCenter}
+                            collisionDetection={colisaoCategorias}
+                            measuring={MEDICAO_CATEGORIAS}
+                            autoScroll={ROLAGEM_CATEGORIAS}
                             accessibility={acessibilidadeCategorias(idsCategorias, nomesCategorias)}
                             onDragStart={(e: DragStartEvent) => setArrastando({tipo: tipoDef, id: String(e.active.id)})}
                             onDragCancel={() => setArrastando(null)}

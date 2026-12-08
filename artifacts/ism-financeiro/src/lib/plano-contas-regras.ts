@@ -129,3 +129,43 @@ export function reordenarCategorias(categorias: readonly string[], de: number, p
     nova.splice(para, 0, movida);
     return nova;
 }
+
+/** Faixa vertical de um item da lista (coordenadas de tela). */
+export type FaixaVertical = { top: number; bottom: number };
+
+/**
+ * Alvo do arraste com o ponteiro: o item sob `y` ou, nos vãos entre itens, o mais
+ * próximo. Não usa o centro do item: categorias abertas têm alturas muito diferentes
+ * e o centro de uma categoria longa fica longe do cabeçalho onde a pessoa mira.
+ * Devolve -1 com a lista vazia.
+ */
+export function faixaSobPonteiro(y: number, faixas: readonly FaixaVertical[]): number {
+    let melhor = -1;
+    let menor = Infinity;
+    faixas.forEach((f, i) => {
+        const distancia = y < f.top ? f.top - y : y > f.bottom ? y - f.bottom : 0;
+        if (distancia < menor) {
+            menor = distancia;
+            melhor = i;
+        }
+    });
+    return melhor;
+}
+
+/**
+ * Alvo do arraste pelo teclado: o item cujo topo (subindo) ou base (descendo) coincide
+ * com o da prévia, que é como o dnd-kit alinha o item a cada seta. Devolve -1 com a
+ * lista vazia.
+ */
+export function faixaAlinhada(previa: FaixaVertical, faixas: readonly FaixaVertical[]): number {
+    let melhor = -1;
+    let menor = Infinity;
+    faixas.forEach((f, i) => {
+        const distancia = Math.min(Math.abs(f.top - previa.top), Math.abs(f.bottom - previa.bottom));
+        if (distancia < menor) {
+            menor = distancia;
+            melhor = i;
+        }
+    });
+    return melhor;
+}
