@@ -21,6 +21,11 @@ export const planoContasTable = pgTable("plano_contas", {
     "plano_contas_grupo_dre_valido",
     sql`${table.grupo_dre} IS NULL OR ${table.grupo_dre} IN ('receita', 'deducao', 'custo', 'despesa', 'fora')`,
   ),
+  // Migration 0037: NOT VALID (não reprova cadastro antigo), vale para toda gravação nova.
+  check(
+    "plano_contas_subcategoria_tamanho",
+    sql`${table.subcategoria} IS NULL OR char_length(${table.subcategoria}) <= 100`,
+  ),
   uniqueIndex("plano_contas_empresa_id_codigo_unique").on(table.empresa_id, table.codigo),
   index("plano_contas_empresa_id_codigo_idx").on(table.empresa_id, table.codigo),
 ]);

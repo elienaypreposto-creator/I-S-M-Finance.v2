@@ -2101,6 +2101,7 @@ components:
           type: string
         subcategoria:
           type: string
+          maxLength: 100
         codigo:
           type: string
       required:
@@ -2114,6 +2115,7 @@ components:
           type: string
         subcategoria:
           type: string
+          maxLength: 100
         ativo:
           type: boolean
 

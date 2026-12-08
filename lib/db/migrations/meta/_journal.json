@@ -260,6 +260,13 @@
       "when": 1790168700000,
       "tag": "0036_usuario_identidades_externas",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1790168800000,
+      "tag": "0037_plano_contas_subcategoria_100",
+      "breakpoints": true
     }
   ]
 }

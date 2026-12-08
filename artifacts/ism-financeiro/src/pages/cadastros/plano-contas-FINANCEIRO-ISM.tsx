@@ -6,7 +6,13 @@ import {z} from "zod";
 import {PageHeader} from "@/components/shared/page-header";
 import {Plus, Lock, ChevronDown, ChevronUp} from "lucide-react";
 import {limparNome, normalizarNome} from "@/lib/nomes";
-import {acharPlanoDuplicado, categoriaExistente, grupoDreCompativel} from "@/lib/plano-contas-regras";
+import {
+    MAX_SUBCATEGORIA,
+    MENSAGEM_MAX_SUBCATEGORIA,
+    acharPlanoDuplicado,
+    categoriaExistente,
+    grupoDreCompativel,
+} from "@/lib/plano-contas-regras";
 import {BotaoEditar, BotaoExcluir} from "@/components/shared/botoes-acao";
 import {useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {useToast} from "@/hooks/use-toast";
@@ -86,7 +92,7 @@ const planoContaFormSchema = z.object({
         invalid_type_error: "Tipo inválido.",
     }),
     categoria: z.string().trim().min(1, "Categoria é obrigatória."),
-    subcategoria: z.string().trim().optional().default(""),
+    subcategoria: z.string().trim().max(MAX_SUBCATEGORIA, MENSAGEM_MAX_SUBCATEGORIA).optional().default(""),
     grupo_dre: z.enum(["", "receita", "deducao", "custo", "despesa", "fora"]).default(""),
 }).refine((v) => grupoDreCompativel(v.tipo, v.grupo_dre), {
     path: ["grupo_dre"],
@@ -134,6 +140,8 @@ function FormModal({
     // Só as linhas da DRE coerentes com o tipo (receita não vai para despesa etc.).
     const tipoAtual = useWatch({control, name: "tipo"});
     const opcoesGrupoDre = OPCOES_GRUPO_DRE.filter((o) => grupoDreCompativel(tipoAtual, o.value));
+    // Mesma conta do zod (trim): espaços nas pontas não contam.
+    const tamanhoSubcategoria = (useWatch({control, name: "subcategoria"}) ?? "").trim().length;
 
     function handleTipoChange(novoTipo: string, onChange: (v: string) => void) {
         onChange(novoTipo);
@@ -250,9 +258,26 @@ function FormModal({
                                 id="plano-conta-subcategoria"
                                 type="text"
                                 {...register("subcategoria")}
-                                className="mt-1 w-full bg-black/20 border border-white/10 rounded-lg p-2.5 text-white outline-none focus:border-primary/50"
+                                aria-invalid={!!errors.subcategoria}
+                                aria-describedby="plano-conta-subcategoria-contador"
+                                className={`mt-1 w-full bg-black/20 border rounded-lg p-2.5 text-white outline-none focus:border-primary/50 ${
+                                    errors.subcategoria ? 'border-destructive/60' : 'border-white/10'
+                                }`}
                                 placeholder="Ex: Aluguel"
                             />
+                            {/* Sem maxLength: colar um nome maior mostra o aviso em vez de cortar calado. */}
+                            <p
+                                id="plano-conta-subcategoria-contador"
+                                className={cn(
+                                    "text-xs mt-1 text-right tabular-nums",
+                                    tamanhoSubcategoria > MAX_SUBCATEGORIA ? "text-destructive" : "text-muted-foreground/80",
+                                )}
+                            >
+                                {tamanhoSubcategoria}/{MAX_SUBCATEGORIA} caracteres
+                            </p>
+                            {errors.subcategoria && (
+                                <p className="text-xs text-destructive mt-1">{errors.subcategoria.message}</p>
+                            )}
                         </div>
 
                         {/* Linha da DRE */}
@@ -576,11 +601,14 @@ export default function PlanoContas() {
                                          className="p-3 bg-white/5 rounded-lg border border-white/5 flex justify-between items-center hover:bg-white/10 transition-colors group">
                                         <span className="flex items-center gap-2 min-w-0 pl-4">
                                             {cat.subcategoria?.trim() ? (
-                                                <span className="text-sm font-medium text-white capitalize truncate max-w-[200px]">
+                                                // Nome inteiro (até 100 caracteres): quebra linha em vez de cortar.
+                                                <span
+                                                    className="text-sm font-medium text-white capitalize min-w-0 break-words [overflow-wrap:anywhere]"
+                                                    title={cat.subcategoria.trim()}>
                                                     {cat.subcategoria.trim()}
                                                 </span>
                                             ) : (
-                                                <span className="text-sm italic text-muted-foreground truncate max-w-[200px]">
+                                                <span className="text-sm italic text-muted-foreground">
                                                     Sem subcategoria
                                                 </span>
                                             )}

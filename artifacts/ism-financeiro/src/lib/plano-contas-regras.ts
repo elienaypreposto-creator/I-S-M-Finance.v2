@@ -3,6 +3,10 @@ import {normalizarNome} from "./nomes";
 export type TipoPlano = "receita" | "custo" | "despesa";
 export type GrupoDre = "receita" | "deducao" | "custo" | "despesa" | "fora";
 
+/** Tamanho máximo do nome da subcategoria (mesmo limite da API e do banco). */
+export const MAX_SUBCATEGORIA = 100;
+export const MENSAGEM_MAX_SUBCATEGORIA = `A subcategoria pode ter no máximo ${MAX_SUBCATEGORIA} caracteres.`;
+
 /**
  * Linhas da DRE que fazem sentido para cada tipo de conta (mesma regra da API,
  * api-server/.../plano-contas/plano-contas-regras.ts).

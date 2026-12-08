@@ -1,6 +1,10 @@
 import type {GrupoDre} from "../../../utils/dre";
 import {normalizarNome} from "../../../utils/nomes";
 
+/** Tamanho máximo do nome da subcategoria (mesmo limite da tela e do banco). */
+export const MAX_SUBCATEGORIA = 100;
+export const MENSAGEM_MAX_SUBCATEGORIA = `A subcategoria pode ter no máximo ${MAX_SUBCATEGORIA} caracteres.`;
+
 /**
  * Linhas da DRE que fazem sentido para cada tipo de conta.
  *
