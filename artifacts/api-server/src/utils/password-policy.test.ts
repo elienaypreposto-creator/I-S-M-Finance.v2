@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {describe, it} from "node:test";
-import {checkLocalRules, isPasswordPwned, validatePasswordPolicy} from "./password-policy";
+import {checkLocalRules, isPasswordPwned, PASSWORD_MIN_LENGTH, validatePasswordPolicy} from "./password-policy";
 
 const ctx = {email: "joana.prates@exemplo.com", nome: "Joana Prates"};
 
@@ -13,8 +13,23 @@ const hibpFake = (vazada: string, n = 42): typeof fetch =>
     }) as unknown as typeof fetch;
 
 describe("política de senha (regras locais)", () => {
-    it("recusa curta (< 12)", () => {
-        assert.equal(checkLocalRules("curta123", ctx)?.code, "TOO_SHORT");
+    it("mínimo de 8 caracteres", () => {
+        assert.equal(PASSWORD_MIN_LENGTH, 8);
+    });
+
+    it("recusa curta (7 caracteres) com a mensagem do mínimo", () => {
+        const v = checkLocalRules("curta12", ctx);
+        assert.equal(v?.code, "TOO_SHORT");
+        assert.match(v?.message ?? "", /pelo menos 8 caracteres/);
+    });
+
+    it("aceita exatamente 8 caracteres (e as de 8 a 11 que antes eram recusadas)", () => {
+        assert.equal(checkLocalRules("rio1azul", ctx), null);
+        assert.equal(checkLocalRules("lago-azul-7", ctx), null);
+    });
+
+    it("conta caracteres, não bytes: 8 com acento passam", () => {
+        assert.equal(checkLocalRules("açaí-pão", ctx), null);
     });
 
     it("recusa acima de 72 bytes UTF-8", () => {

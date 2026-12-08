@@ -1,7 +1,12 @@
 /** Espelho das regras do backend (utils/password-policy.ts). A checagem de vazamento (HIBP) é só no backend. */
 
-export const SENHA_MIN = 12;
+export const SENHA_MIN = 8;
 export const SENHA_MAX_BYTES = 72;
+/**
+ * A partir daqui o medidor mostra "Forte". Entre SENHA_MIN e isto a senha é aceita, mas
+ * aparece como "Boa": o medidor continua pedindo uma frase mais longa sem bloquear.
+ */
+export const SENHA_FORTE = 12;
 
 export interface SenhaContexto {
     email?: string | null;
@@ -55,7 +60,7 @@ export function avaliarSenha(senha: string, ctx: SenhaContexto = {}) {
     }
 
     const valida = regras.every((r) => r.ok);
-    const nivel: NivelSenha = !senha ? "vazia" : !valida ? "fraca" : tamanho >= 16 ? "forte" : "boa";
+    const nivel: NivelSenha = !senha ? "vazia" : !valida ? "fraca" : tamanho >= SENHA_FORTE ? "forte" : "boa";
 
     return {regras, valida, nivel, erro: regras.find((r) => !r.ok)?.erro ?? null};
 }
