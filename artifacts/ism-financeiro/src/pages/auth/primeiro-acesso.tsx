@@ -19,7 +19,9 @@ export default function PrimeiroAcesso() {
     const searchParams = new URLSearchParams(searchString);
     const initialEmail = searchParams.get("email") || "";
     const [email, setEmail] = useState(initialEmail);
-    const [otp, setOtp] = useState("");
+    // O código chega no link (?token=) e às vezes com espaço ("ABCD EFGH"): fica só com letras e números, até 8.
+    const limparCodigo = (valor: string) => valor.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 8);
+    const [otp, setOtp] = useState(() => limparCodigo(searchParams.get("token") || ""));
     const [setupToken, setSetupToken] = useState("");
 
     // Estado Etapa 2
@@ -137,10 +139,9 @@ export default function PrimeiroAcesso() {
                                         required
                                         type="text"
                                         value={otp}
-                                        onChange={(e) => setOtp(e.target.value.toUpperCase())}
+                                        onChange={(e) => setOtp(limparCodigo(e.target.value))}
                                         className="w-full bg-black/20 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-sm text-white outline-none focus:border-primary/50 transition-all font-mono tracking-widest"
-                                        placeholder="ABCD12"
-                                        maxLength={8}
+                                        placeholder="ABCD1234"
                                     />
                                 </div>
                             </div>

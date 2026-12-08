@@ -18,6 +18,7 @@ import {
     Building2,
     Eye,
     EyeOff,
+    Copy,
 } from "lucide-react";
 import {keepPreviousData, useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {
@@ -344,6 +345,124 @@ function PermissoesModal({usuario, onClose}: { usuario: UsuarioRow; onClose: () 
                     className={modalBtnPrimaryCls}
                 >
                     {saveMutation.isPending ? <ModalSpinner/> : "Salvar Permissões"}
+                </button>
+            </ModalFooter>
+            <ConfirmDialog {...ConfirmDialogProps} />
+        </Modal>
+    );
+}
+
+// ─── Modal Senha Única ─────────────────────────────────────────────────────────
+// Resposta de POST /usuarios/:id/senha-unica. O código só existe neste estado: some ao fechar.
+type SenhaUnicaGerada = {
+    usuario_id: number;
+    email: string;
+    codigo: string;
+    link: string;
+    emailEnviado: boolean;
+};
+
+function SenhaUnicaModal({nome, resultado, onClose}: {
+    nome: string;
+    resultado: SenhaUnicaGerada;
+    onClose: () => void;
+}) {
+    const {confirm, ConfirmDialogProps} = useConfirm();
+    const [copiado, setCopiado] = useState<"link" | "codigo" | null>(null);
+    const [copiouAlgo, setCopiouAlgo] = useState(false);
+
+    const copiar = async (qual: "link" | "codigo") => {
+        await navigator.clipboard.writeText(qual === "link" ? resultado.link : resultado.codigo);
+        setCopiado(qual);
+        setCopiouAlgo(true);
+        setTimeout(() => setCopiado((c) => (c === qual ? null : c)), 2500);
+    };
+
+    async function handleRequestClose() {
+        // Sem e-mail, o admin é o único canal: não deixa fechar sem copiar por engano.
+        if (!resultado.emailEnviado && !copiouAlgo) {
+            const ok = await confirm({
+                title: "Fechar sem copiar?",
+                description: "O e-mail não foi enviado e o código não será exibido novamente. Para mostrar outro, será preciso gerar uma nova senha única.",
+                confirmLabel: "Fechar mesmo assim",
+                cancelLabel: "Voltar",
+                variant: "destructive",
+            });
+            if (!ok) return;
+        }
+        onClose();
+    }
+
+    const botaoCopiarCls =
+        "shrink-0 flex items-center justify-center gap-2 px-3 py-2.5 bg-white/5 hover:bg-white/10 rounded-xl text-sm text-white transition-colors border border-white/10";
+
+    return (
+        <Modal onClose={() => void handleRequestClose()}>
+            <ModalHeader title="Senha única gerada" description={`${nome} · ${resultado.email}`}/>
+            <ModalBody>
+                <div className="max-w-3xl mx-auto space-y-4">
+                    {resultado.emailEnviado ? (
+                        <div role="status"
+                             className="flex items-start gap-3 rounded-xl border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+                            <CheckCircle aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0"/>
+                            <span>E-mail enviado para <strong>{resultado.email}</strong> com o link e o código.</span>
+                        </div>
+                    ) : (
+                        <div role="alert"
+                             className="flex items-start gap-3 rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-sm text-orange-300">
+                            <XCircle aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0"/>
+                            <span>
+                                O e-mail <strong>não foi enviado</strong>. Copie o link ou o código abaixo e envie ao
+                                usuário por outro canal.
+                            </span>
+                        </div>
+                    )}
+
+                    <div>
+                        <span id="senha-unica-link-label" className={userLabelCls}>Link para definir a senha</span>
+                        <div className="flex items-stretch gap-2">
+                            <div aria-labelledby="senha-unica-link-label"
+                                 className="flex-1 min-w-0 bg-black/40 rounded-xl px-4 py-2.5 font-mono text-xs text-success break-all border border-success/20 select-all">
+                                {resultado.link}
+                            </div>
+                            <button type="button" onClick={() => void copiar("link")} className={botaoCopiarCls}>
+                                {copiado === "link"
+                                    ? <CheckCircle aria-hidden="true" className="w-4 h-4 text-success"/>
+                                    : <Copy aria-hidden="true" className="w-4 h-4"/>}
+                                {copiado === "link" ? "Copiado!" : "Copiar link"}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <span id="senha-unica-codigo-label" className={userLabelCls}>Código (em /primeiro-acesso)</span>
+                        <div className="flex items-stretch gap-2">
+                            <div aria-labelledby="senha-unica-codigo-label"
+                                 className="flex-1 min-w-0 bg-black/40 rounded-xl px-4 py-2.5 font-mono text-lg tracking-[0.3em] text-success border border-success/20 select-all">
+                                {/* Sem espaço no meio: /primeiro-acesso aceita só os 8 caracteres. */}
+                                {resultado.codigo}
+                            </div>
+                            <button type="button" onClick={() => void copiar("codigo")} className={botaoCopiarCls}>
+                                {copiado === "codigo"
+                                    ? <CheckCircle aria-hidden="true" className="w-4 h-4 text-success"/>
+                                    : <Copy aria-hidden="true" className="w-4 h-4"/>}
+                                {copiado === "codigo" ? "Copiado!" : "Copiar código"}
+                            </button>
+                        </div>
+                    </div>
+
+                    <p className="text-xs text-muted-foreground">
+                        O código é de uso único e só aparece nesta janela. A senha anterior já não funciona e as
+                        sessões abertas foram encerradas.
+                    </p>
+                    <p className="sr-only" aria-live="polite">
+                        {copiado === "link" ? "Link copiado." : copiado === "codigo" ? "Código copiado." : ""}
+                    </p>
+                </div>
+            </ModalBody>
+            <ModalFooter hint="Esc fecha">
+                <button type="button" onClick={() => void handleRequestClose()} className={modalBtnPrimaryCls}>
+                    Concluído
                 </button>
             </ModalFooter>
             <ConfirmDialog {...ConfirmDialogProps} />
@@ -760,6 +879,8 @@ export default function Usuarios() {
     const [tab, setTab] = useState<"usuarios" | "perfis">("usuarios");
     const {confirm, ConfirmDialogProps} = useConfirm();
     const [erroSenhaServidor, setErroSenhaServidor] = useState<{ mensagem: string } | null>(null);
+    const [senhaUnica, setSenhaUnica] = useState<{ nome: string; resultado: SenhaUnicaGerada } | null>(null);
+    const [gerandoSenhaUnica, setGerandoSenhaUnica] = useState<number | null>(null);
 
     const openCreate = () => {
         setErroSenhaServidor(null);
@@ -887,6 +1008,53 @@ export default function Usuarios() {
         if (ok) toggleBloqueadoMutation.mutate({id: u.id, bloqueado: bloqueando, perfil_base: u.perfil_base});
     };
 
+    // Sem useMutation de propósito: o código fica só no estado do modal, fora do cache do react-query.
+    const handleGerarSenhaUnica = async (u: UsuarioRow) => {
+        const ok = await confirm({
+            title: `Gerar senha única para "${u.nome}"?`,
+            description: `A senha atual deixa de funcionar na hora e as sessões abertas são encerradas. Um e-mail com o link e o código será enviado para ${u.email}.`,
+            confirmLabel: "Gerar senha única",
+            cancelLabel: "Cancelar",
+            variant: "destructive",
+            icon: KeyRound,
+        });
+        if (!ok) return;
+        setGerandoSenhaUnica(u.id);
+        try {
+            const resultado = await fetchApiData<SenhaUnicaGerada>(`/usuarios/${u.id}/senha-unica`, {method: "POST"});
+            setSenhaUnica({nome: u.nome, resultado});
+        } catch (err) {
+            toast({
+                title: "Erro ao gerar senha única",
+                description: err instanceof Error ? err.message : undefined,
+                variant: "destructive",
+            });
+        } finally {
+            setGerandoSenhaUnica(null);
+        }
+    };
+
+    // Não gera para si mesmo (a API recusa): a própria senha se troca em Minha Conta.
+    const podeGerarSenhaUnica = (u: UsuarioRow) => canEditarUsuarios && u.id !== user?.id;
+
+    const botaoSenhaUnica = (u: UsuarioRow) => {
+        const titulo = u.bloqueado ? "Desbloqueie o usuário para gerar uma senha única" : "Gerar senha única";
+        return (
+            <button
+                type="button"
+                onClick={() => void handleGerarSenhaUnica(u)}
+                disabled={u.bloqueado || gerandoSenhaUnica !== null}
+                title={titulo}
+                aria-label={u.bloqueado ? titulo : `Gerar senha única para ${u.nome}`}
+                className="p-2 bg-white/5 hover:bg-primary/15 rounded-lg text-muted-foreground hover:text-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+                {gerandoSenhaUnica === u.id
+                    ? <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin"/>
+                    : <KeyRound aria-hidden="true" className="w-4 h-4"/>}
+            </button>
+        );
+    };
+
     const handleSave = (values: UsuarioFormValues) => {
         if (editingUsuario) {
             updateMutation.mutate({id: editingUsuario.id, data: values as EditarUsuarioFormValues});
@@ -922,6 +1090,13 @@ export default function Usuarios() {
                     usuarioId={vinculosUsuario.id}
                     usuarioNome={vinculosUsuario.nome}
                     onClose={() => setVinculosUsuario(null)}
+                />
+            )}
+            {senhaUnica && (
+                <SenhaUnicaModal
+                    nome={senhaUnica.nome}
+                    resultado={senhaUnica.resultado}
+                    onClose={() => setSenhaUnica(null)}
                 />
             )}
 
@@ -1115,6 +1290,7 @@ export default function Usuarios() {
                                                             </button>
                                                             )}
                                                             <BotaoEditar onClick={() => openEdit(u)}/>
+                                                            {podeGerarSenhaUnica(u) && botaoSenhaUnica(u)}
                                                             <BotaoBloquear
                                                                 bloqueado={u.bloqueado}
                                                                 disabled={toggleBloqueadoMutation.isPending}
@@ -1179,6 +1355,7 @@ export default function Usuarios() {
                                                     </button>
                                                     )}
                                                     <BotaoEditar onClick={() => openEdit(u)}/>
+                                                    {podeGerarSenhaUnica(u) && botaoSenhaUnica(u)}
                                                     <BotaoBloquear
                                                         bloqueado={u.bloqueado}
                                                         disabled={toggleBloqueadoMutation.isPending}
