@@ -38,13 +38,22 @@ describe("resumirMetas", () => {
     it("receitas e despesas nunca se somam", () => {
         const r = resumirMetas(itens, periodosDaVisao("ano"));
         assert.deepEqual(r.receitas.total, {orcadoCents: 200000, realizadoCents: 200000, jurosCents: 500});
-        // Custos entram no grupo despesas.
+        // Conta de tipo "custo" (cadastro antigo) é despesa: soma no grupo despesas.
         assert.deepEqual(r.despesas.total, {orcadoCents: 130000, realizadoCents: 80000, jurosCents: 0});
         assert.deepEqual(r.receitas.linhas.map((l) => l.categoria), ["Vendas"]);
         assert.deepEqual(r.despesas.linhas.map((l) => [l.categoria, l.tipo]), [
             ["Aluguel", "despesa"],
-            ["Matéria-prima", "custo"],
+            ["Matéria-prima", "despesa"],
         ]);
+    });
+
+    it("sem custo: \"custo\" e despesa com a mesma categoria viram uma linha só de despesa", () => {
+        const r = resumirMetas(
+            [item("Insumos", "custo", 1, 100, 40), item("Insumos", "despesa", 1, 50, 60)],
+            periodosDaVisao("ano"),
+        );
+        assert.deepEqual(r.despesas.linhas.map((l) => [l.categoria, l.tipo]), [["Insumos", "despesa"]]);
+        assert.deepEqual(r.despesas.total, {orcadoCents: 15000, realizadoCents: 10000, jurosCents: 0});
     });
 
     it("realizado sem orçado vai para 'Sem meta' e fica fora do %", () => {
@@ -158,9 +167,9 @@ describe("resumirMetas", () => {
 });
 
 describe("normalizarTipo", () => {
-    it("receita/custo/despesa; desconhecido conta como despesa", () => {
+    it("receita/despesa; custo (cadastro antigo) e desconhecido contam como despesa", () => {
         assert.equal(normalizarTipo("Receita"), "receita");
-        assert.equal(normalizarTipo("custo"), "custo");
+        assert.equal(normalizarTipo("custo"), "despesa");
         assert.equal(normalizarTipo("despesa"), "despesa");
         assert.equal(normalizarTipo(null), "despesa");
         assert.equal(normalizarTipo("outro"), "despesa");

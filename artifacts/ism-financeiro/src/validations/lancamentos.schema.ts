@@ -40,14 +40,13 @@ export function ehStatusQuitacao(status: string | null | undefined): boolean {
 
 /**
  * Natureza do plano de contas (`tipo`: receita ou despesa) que combina com
- * o lançamento: a receber -> receita; a pagar -> despesa ("custo" ainda é aceito
- * para leitura de cadastro antigo; a migration 0039 converteu custo em despesa). Plano sem
- * natureza informada não é escondido.
+ * o lançamento: a receber -> receita; a pagar -> despesa (não há custo: a
+ * migration 0039 converteu custo em despesa). Plano sem natureza informada não é escondido.
  */
 export function naturezaCombinaComTipo(natureza: string | null | undefined, tipo: "CP" | "CR"): boolean {
     const n = (natureza ?? "").trim().toLowerCase();
     if (!n) return true;
-    return tipo === "CR" ? n === "receita" : n === "custo" || n === "despesa";
+    return tipo === "CR" ? n === "receita" : n === "despesa";
 }
 
 /**

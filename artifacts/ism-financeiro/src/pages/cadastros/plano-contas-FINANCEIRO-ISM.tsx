@@ -73,20 +73,18 @@ type PlanoConta = {
 };
 
 // Linha da DRE Gerencial onde a conta entra. Vazio = segue o tipo (receita ou despesa).
-// "Custo dos serviços prestados" é linha da DRE de uma despesa (não existe mais tipo custo).
+// Só Receitas e Despesas: não há linha de custo na DRE (nem tipo custo no plano).
 const ROTULO_GRUPO_DRE_AUTOMATICO = "Automático (segue o tipo)";
 const OPCOES_GRUPO_DRE = [
     {value: "", label: ROTULO_GRUPO_DRE_AUTOMATICO},
     {value: "receita", label: "Receita bruta"},
     {value: "deducao", label: "Dedução da receita (impostos sobre faturamento)"},
-    {value: "custo", label: "Custo dos serviços prestados"},
-    {value: "despesa", label: "Despesa operacional"},
+    {value: "despesa", label: "Despesa"},
     {value: "fora", label: "Fora da DRE (empréstimo, aporte, investimento, retenção repassada)"},
 ];
 const ROTULO_CURTO_GRUPO_DRE: Record<string, string> = {
     receita: "Receita bruta",
     deducao: "Dedução",
-    custo: "Custo",
     despesa: "Despesa",
     fora: "Fora da DRE",
 };
@@ -98,7 +96,7 @@ const planoContaFormSchema = z.object({
     }),
     categoria: z.string().trim().min(1, "Categoria é obrigatória."),
     subcategoria: z.string().trim().max(MAX_SUBCATEGORIA, MENSAGEM_MAX_SUBCATEGORIA).optional().default(""),
-    grupo_dre: z.enum(["", "receita", "deducao", "custo", "despesa", "fora"]).default(""),
+    grupo_dre: z.enum(["", "receita", "deducao", "despesa", "fora"]).default(""),
 }).refine((v) => grupoDreCompativel(v.tipo, v.grupo_dre), {
     path: ["grupo_dre"],
     message: "Esta linha da DRE não combina com o tipo escolhido.",

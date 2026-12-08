@@ -22,10 +22,11 @@ describe("plano-contas-regras — coerência tipo × linha da DRE", () => {
         assert.equal(grupoDreCompativel("receita", "deducao"), false);
     });
 
-    it("despesa não entra em Receita bruta; pode ir para dedução, custo, despesa ou fora", () => {
+    it("despesa não entra em Receita bruta nem em custo (não existe mais); pode ir para dedução, despesa ou fora", () => {
         for (const tipo of ["despesa", "Despesa"]) {
             assert.equal(grupoDreCompativel(tipo, "receita"), false);
-            for (const grupo of ["deducao", "custo", "despesa", "fora"]) {
+            assert.equal(grupoDreCompativel(tipo, "custo"), false);
+            for (const grupo of ["deducao", "despesa", "fora"]) {
                 assert.equal(grupoDreCompativel(tipo, grupo), true, `${tipo} → ${grupo}`);
             }
         }

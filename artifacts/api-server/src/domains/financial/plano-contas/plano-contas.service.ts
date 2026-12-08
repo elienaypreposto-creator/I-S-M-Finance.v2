@@ -49,7 +49,7 @@ async function validarCadastro(
 
 export const planoContasService = {
     /**
-     * Ordem de todas as listas de plano de contas: tipo (receitas, despesas; custo é legado),
+     * Ordem de todas as listas de plano de contas: tipo (receitas, despesas),
      * categoria na ordem manual da empresa e subcategoria em ordem alfabética.
      */
     async list(empresaId: number) {
@@ -58,7 +58,7 @@ export const planoContasService = {
             .from(planoContasTable)
             .where(tenantScope(planoContasTable, empresaId))
             .orderBy(
-                sql`CASE ${planoContasTable.tipo} WHEN 'receita' THEN 0 WHEN 'custo' THEN 1 WHEN 'despesa' THEN 2 ELSE 3 END`,
+                sql`CASE ${planoContasTable.tipo} WHEN 'receita' THEN 0 WHEN 'despesa' THEN 1 ELSE 2 END`,
                 asc(planoContasTable.ordem_categoria),
                 sql`lower(${planoContasTable.categoria})`,
                 sql`lower(${planoContasTable.subcategoria}) NULLS FIRST`,

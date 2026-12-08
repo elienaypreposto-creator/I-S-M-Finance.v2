@@ -338,7 +338,6 @@ export type PlanoContaItemTipo =
 
 export const PlanoContaItemTipo = {
   receita: "receita",
-  custo: "custo",
   despesa: "despesa",
 } as const;
 

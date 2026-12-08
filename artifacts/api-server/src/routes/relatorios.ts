@@ -167,6 +167,8 @@ router.get("/relatorios/fechamento-mensal", withPermission(PERM.RELATORIOS_FECHA
 //   como no realizado das metas), mais as retenções do título fechado (sqlValorDreCaixa).
 // Linha de cada título: grupo DRE da conta do plano (utils/dre.ts), nunca o texto
 // da categoria. Transferências entre contas ficam fora.
+// Só Receitas e Despesas: não há linha de custo nem margem de contribuição (ela
+// seria igual à receita líquida); o que era custo soma em "(-) DESPESAS".
 // ---------------------------------------------------------------------------
 
 router.get("/relatorios/dre", withPermission(PERM.RELATORIOS_DRE), async (req, res) => {
@@ -219,7 +221,6 @@ router.get("/relatorios/dre", withPermission(PERM.RELATORIOS_DRE), async (req, r
         const porGrupo: Record<Exclude<GrupoDre, "fora">, Map<number, number>> = {
             receita: new Map(),
             deducao: new Map(),
-            custo: new Map(),
             despesa: new Map(),
         };
 
@@ -248,17 +249,14 @@ router.get("/relatorios/dre", withPermission(PERM.RELATORIOS_DRE), async (req, r
 
         const rb = (m: number) => porGrupo.receita.get(m) ?? 0;
         const imp = (m: number) => porGrupo.deducao.get(m) ?? 0;
-        const cst = (m: number) => porGrupo.custo.get(m) ?? 0;
         const dsp = (m: number) => porGrupo.despesa.get(m) ?? 0;
 
         const linhas = [
             montarLinha("1", "RECEITA BRUTA DE SERVIÇOS", (m) => rb(m)),
             montarLinha("2", "(-) DEDUÇÕES (IMPOSTOS SOBRE A RECEITA)", (m) => -imp(m)),
             montarLinha("3", "RECEITA LÍQUIDA", (m) => rb(m) - imp(m)),
-            montarLinha("4", "(-) CUSTO DOS SERVIÇOS PRESTADOS", (m) => -cst(m)),
-            montarLinha("5", "MARGEM DE CONTRIBUIÇÃO", (m) => rb(m) - imp(m) - cst(m)),
-            montarLinha("6", "(-) DESPESAS OPERACIONAIS", (m) => -dsp(m)),
-            montarLinha("7", "LUCRO LÍQUIDO DO PERÍODO", (m) => rb(m) - imp(m) - cst(m) - dsp(m)),
+            montarLinha("4", "(-) DESPESAS", (m) => -dsp(m)),
+            montarLinha("5", "LUCRO LÍQUIDO DO PERÍODO", (m) => rb(m) - imp(m) - dsp(m)),
         ];
 
         return successResponse(res, {ano, regime, meses: MONTH_NAMES, linhas});
@@ -371,21 +369,23 @@ router.get("/relatorios/fluxo-caixa", withPermission(PERM.RELATORIOS_FLUXO_CAIXA
 // Realizado = (valor_quitado − juros) por data_quitacao (RN-G5; não vencimento/competência).
 // Juros ficam em campo separado e NÃO entram no valor_realizado.
 //
-// Cada linha traz o `tipo` da conta do plano (receita, custo ou despesa) para a
+// Cada linha traz o `tipo` da conta do plano (receita ou despesa) para a
 // tela separar receitas de despesas: somar os dois num "orçado" só não faz
 // sentido. O tipo é da conta, não da categoria: uma categoria com contas de tipos
-// diferentes (ex.: "34343" com conta de receita e conta de custo) chega em linhas
-// com tipos diferentes, e a tela mostra uma linha por tipo.
+// diferentes (ex.: "34343" com conta de receita e conta de despesa) chega em linhas
+// com tipos diferentes, e a tela mostra uma linha por tipo. Não há custo: conta de
+// tipo "custo" de cadastro antigo conta como despesa.
 // Título no sentido contrário ao da conta (devolução de receita, estorno de
 // despesa) abate o realizado, como na DRE.
 // ---------------------------------------------------------------------------
 
-type TipoMeta = "receita" | "custo" | "despesa";
+type TipoMeta = "receita" | "despesa";
 
 /** Tipo da conta do plano; sem conta (ou tipo desconhecido) vale a natureza do título. */
 function tipoDaMeta(tipoPlano: string | null | undefined, tipoLancamento?: string | null): TipoMeta {
     const t = (tipoPlano ?? "").toLowerCase();
-    if (t === "receita" || t === "custo" || t === "despesa") return t;
+    if (t === "receita" || t === "despesa") return t;
+    if (t === "custo") return "despesa";
     return tipoLancamento === "CR" ? "receita" : "despesa";
 }
 

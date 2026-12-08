@@ -2,16 +2,17 @@
  * Orçado × Realizado × % do Relatório de Metas, por categoria e por período
  * (lógica pura, sem React). Soma sempre em centavos para não acumular erro de float.
  *
- * Receitas e despesas (custos + despesas) nunca se somam: cada grupo tem o seu
- * orçado, realizado e %, e o resultado é receitas − despesas. Uma categoria do
- * plano com contas de tipos diferentes (ex.: "34343" com uma conta de receita e
- * outra de custo) vira uma linha por tipo, cada uma no seu grupo.
+ * Receitas e despesas nunca se somam: cada grupo tem o seu orçado, realizado e %,
+ * e o resultado é receitas − despesas. Uma categoria do plano com contas de tipos
+ * diferentes (ex.: "34343" com uma conta de receita e outra de despesa) vira uma
+ * linha por tipo, cada uma no seu grupo. Não há custo: tipo "custo" de cadastro
+ * antigo conta como despesa.
  */
 import type {Periodo} from "./periodo-metas";
 
 /** Tipo da conta do plano (plano_contas.tipo). */
-export type TipoCategoria = "receita" | "custo" | "despesa";
-/** Grupo do relatório: custos e despesas ficam juntos em "despesas". */
+export type TipoCategoria = "receita" | "despesa";
+/** Grupo do relatório: receitas ou despesas. */
 export type GrupoMeta = "receitas" | "despesas";
 
 export type ItemMetaResumo = {
@@ -77,7 +78,6 @@ export const SEM_CATEGORIA = "Sem categoria";
 
 export const ROTULO_TIPO: Record<TipoCategoria, string> = {
     receita: "Receita",
-    custo: "Custo",
     despesa: "Despesa",
 };
 
@@ -92,7 +92,7 @@ export function toCents(v: number | null | undefined): number {
 
 export function normalizarTipo(tipo: string | null | undefined): TipoCategoria {
     const t = (tipo ?? "").trim().toLowerCase();
-    return t === "receita" || t === "custo" ? t : "despesa";
+    return t === "receita" ? "receita" : "despesa";
 }
 
 export function grupoDoTipo(tipo: TipoCategoria): GrupoMeta {
@@ -168,8 +168,6 @@ function valoresZerados(v: ValoresMeta): boolean {
     return v.orcadoCents === 0 && v.realizadoCents === 0 && v.jurosCents === 0;
 }
 
-const ORDEM_TIPO: Record<TipoCategoria, number> = {receita: 0, custo: 1, despesa: 2};
-
 /**
  * Agrupa os itens da API por tipo + categoria e por período. Itens de meses fora
  * dos períodos recebidos são ignorados. Linhas em ordem alfabética dentro do grupo.
@@ -223,11 +221,10 @@ export function resumirMetas(itens: ItemMetaResumo[], periodos: Periodo[]): Resu
             comMeta: linha.total.orcadoCents > 0,
             nomeParecido: (contagemNomes.get(nomeComparavel(linha.categoria)) ?? 0) > 1,
         }))
-        // Receitas antes; dentro do grupo, ordem alfabética (custo antes de despesa no empate).
+        // Receitas antes; dentro do grupo, ordem alfabética.
         .sort((a, b) =>
             (a.grupo === b.grupo ? 0 : a.grupo === "receitas" ? -1 : 1) ||
-            a.categoria.localeCompare(b.categoria, "pt-BR", {sensitivity: "base"}) ||
-            ORDEM_TIPO[a.tipo] - ORDEM_TIPO[b.tipo],
+            a.categoria.localeCompare(b.categoria, "pt-BR", {sensitivity: "base"}),
         );
 
     const receitas = montarBloco("receitas", linhas, periodos.length);

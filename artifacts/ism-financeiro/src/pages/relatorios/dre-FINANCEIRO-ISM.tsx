@@ -33,6 +33,13 @@ export type DreResponse = {
   linhas: DreLinhaApi[];
 };
 
+// Linhas da DRE (API): 1 receita bruta, 2 deduções, 3 receita líquida, 4 despesas,
+// 5 lucro líquido. Só Receitas e Despesas: não há custo nem margem de contribuição.
+const COD_DEDUCOES = "2";
+const COD_RECEITA_LIQUIDA = "3";
+const COD_DESPESAS = "4";
+const COD_LUCRO = "5";
+
 function valorMes(linha: DreLinhaApi, mes: number): number {
   return Number(linha.valores[monthKey(mes)] ?? 0);
 }
@@ -68,10 +75,10 @@ export default function DreGerencial() {
   }, [linhas]);
 
   const kpis = useMemo(() => {
-    const rl = porCodigo.get("3");
-    const mc = porCodigo.get("5");
-    const ll = porCodigo.get("7");
-    // Resultado negativo (prejuízo, margem negativa) sempre na cor de destrutivo.
+    const rl = porCodigo.get(COD_RECEITA_LIQUIDA);
+    const dsp = porCodigo.get(COD_DESPESAS);
+    const ll = porCodigo.get(COD_LUCRO);
+    // Resultado negativo (prejuízo) sempre na cor de destrutivo.
     const comCor = (label: string, value: number, cor: string) => ({
       label,
       value,
@@ -79,7 +86,12 @@ export default function DreGerencial() {
     });
     return [
       comCor("Receita líquida (ano)", Number(rl?.total ?? 0), "text-teal-400"),
-      comCor("Margem de contribuição (ano)", Number(mc?.total ?? 0), "text-primary"),
+      // Despesas já são negativas por natureza: laranja, como na tabela.
+      {
+        label: "Despesas (ano)",
+        value: Number(dsp?.total ?? 0),
+        color: !saldosVisiveis ? "text-white" : "text-orange-300/95",
+      },
       comCor("Lucro líquido (ano)", Number(ll?.total ?? 0), "text-emerald-400"),
     ];
   }, [porCodigo, saldosVisiveis]);
@@ -93,28 +105,28 @@ export default function DreGerencial() {
   }, [currentYear, ano]);
 
   // Lucro do ano negativo (prejuízo): faixa da linha em destrutivo, não em verde.
-  const lucroNegativo = Number(porCodigo.get("7")?.total ?? 0) < 0;
+  const lucroNegativo = Number(porCodigo.get(COD_LUCRO)?.total ?? 0) < 0;
   const fundoLucro = !saldosVisiveis ? "bg-primary/10" : lucroNegativo ? "bg-destructive/10" : "bg-emerald-500/10";
 
   const rowClass = (codigo: string) => {
-    if (codigo === "7")
+    if (codigo === COD_LUCRO)
       return !saldosVisiveis
         ? "bg-primary/15 border-y border-primary/30 font-bold text-white"
         : lucroNegativo
           ? "bg-destructive/15 border-y border-destructive/30 font-bold text-white"
           : "bg-emerald-500/15 border-y border-emerald-500/30 font-bold text-white";
-    if (codigo === "3" || codigo === "5")
+    if (codigo === COD_RECEITA_LIQUIDA)
       return "bg-primary/10 font-semibold text-white border-t border-primary/15";
-    if (codigo === "2" || codigo === "4" || codigo === "6") return "text-white/90";
+    if (codigo === COD_DEDUCOES || codigo === COD_DESPESAS) return "text-white/90";
     return "text-white";
   };
 
   const cellClass = (codigo: string, val: number) => {
     if (!saldosVisiveis) return val === 0 ? "text-muted-foreground/40" : "text-white";
-    if (codigo === "7") return val >= 0 ? "text-emerald-300" : "text-destructive";
-    // Linhas de resultado (receita líquida, margem) negativas: cor de destrutivo.
-    // Deduções, custos e despesas (2, 4, 6) já são negativas por natureza: laranja.
-    if ((codigo === "3" || codigo === "5") && val < 0) return "text-destructive";
+    if (codigo === COD_LUCRO) return val >= 0 ? "text-emerald-300" : "text-destructive";
+    // Receita líquida negativa: cor de destrutivo.
+    // Deduções e despesas já são negativas por natureza: laranja.
+    if (codigo === COD_RECEITA_LIQUIDA && val < 0) return "text-destructive";
     if (val < 0) return "text-orange-300/95";
     if (val > 0) return "text-white";
     return "text-muted-foreground/40";
@@ -266,9 +278,9 @@ export default function DreGerencial() {
                       <td
                         className={cn(
                           "px-4 py-2.5 sticky left-0 z-[1] border-r border-white/5 backdrop-blur-sm",
-                          linha.codigo === "7" ? fundoLucro : "bg-[#121417]/90",
+                          linha.codigo === COD_LUCRO ? fundoLucro : "bg-[#121417]/90",
                         )}>
-                        <span className={cn(linha.codigo === "7" && "text-base")}>{linha.descricao}</span>
+                        <span className={cn(linha.codigo === COD_LUCRO && "text-base")}>{linha.descricao}</span>
                       </td>
                       {mesesPt.map((_, i) => {
                         const m = i + 1;
@@ -290,7 +302,7 @@ export default function DreGerencial() {
                         className={cn(
                           "px-3 py-2.5 text-right font-bold tabular-nums whitespace-nowrap text-xs sticky right-0 border-l border-white/5 backdrop-blur-sm",
                           cellClass(linha.codigo, Number(linha.total)),
-                          linha.codigo === "7" ? fundoLucro : "bg-[#121417]/90",
+                          linha.codigo === COD_LUCRO ? fundoLucro : "bg-[#121417]/90",
                         )}>
                         {Number(linha.total) !== 0 ? dinheiro(Number(linha.total)) : "—"}
                       </td>

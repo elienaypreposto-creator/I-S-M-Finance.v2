@@ -20,15 +20,17 @@ describe("plano de contas — coerência tipo × linha da DRE", () => {
         assert.equal(grupoDreCompativel("receita", "fora"), true);
     });
 
-    it("despesa não pode ir para Receita bruta; pode ir para Custo dos serviços", () => {
+    it("despesa não pode ir para Receita bruta nem para custo (não existe mais); pode ir para dedução", () => {
         assert.equal(grupoDreCompativel("despesa", "receita"), false);
         assert.equal(grupoDreCompativel("despesa", "deducao"), true);
-        assert.equal(grupoDreCompativel("despesa", "custo"), true);
+        assert.equal(grupoDreCompativel("despesa", "despesa"), true);
+        assert.equal(grupoDreCompativel("despesa", "custo"), false);
     });
 
     it("só receita e despesa são tipos do plano (custo saiu)", () => {
         assert.deepEqual([...TIPOS_PLANO], ["receita", "despesa"]);
         assert.deepEqual(Object.keys(GRUPOS_DRE_POR_TIPO), ["receita", "despesa"]);
+        assert.deepEqual([...GRUPOS_DRE_POR_TIPO.despesa], ["deducao", "despesa", "fora"]);
     });
 
     it("vazio (segue o tipo) é sempre aceito", () => {

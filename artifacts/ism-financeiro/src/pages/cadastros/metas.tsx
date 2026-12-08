@@ -67,7 +67,7 @@ const TODOS_MESES = Array.from({length: 12}, (_, i) => i + 1);
 
 // ─── Filtros (ISMF-33) — estado na URL: ?ano=2026&plano_conta_id=12&mes=1,2,3
 const OPCOES_MES: OpcaoFiltro[] = MESES_EXTENSO.map((rotulo, i) => ({valor: String(i + 1), rotulo}));
-const TIPO_ROTULO_CURTO: Record<string, string> = {receita: "Receitas", custo: "Custos", despesa: "Despesas"};
+const TIPO_ROTULO_CURTO: Record<string, string> = {receita: "Receitas", despesa: "Despesas"};
 
 /** Ano vindo da URL (?ano=2026); ausente ou inválido → ano corrente. */
 function anoDaUrl(valor: string): number {
@@ -83,12 +83,6 @@ const TIPO_CONFIG: Record<string, { label: string; color: string; bg: string; bo
         bg: "bg-teal-500/10",
         border: "border-teal-500/20",
     },
-    custo: {
-        label: "Custos (-)",
-        color: "text-blue-400",
-        bg: "bg-blue-500/10",
-        border: "border-blue-500/20",
-    },
     despesa: {
         label: "Despesas (-)",
         color: "text-orange-400",
@@ -96,7 +90,8 @@ const TIPO_CONFIG: Record<string, { label: string; color: string; bg: string; bo
         border: "border-orange-500/20",
     },
 };
-const TIPO_ORDER = ["receita", "custo", "despesa"];
+// Só Receitas e Despesas (não há custo na plataforma).
+const TIPO_ORDER = ["receita", "despesa"];
 
 // ─── Utilitário de exibição compacta (sem "R$") ─────────────────────────────
 function compactBrl(valor: string | undefined): string {
@@ -624,7 +619,7 @@ export default function Metas() {
                 <div className="glass-panel rounded-2xl p-4">
                     <div className="flex items-center gap-2 mb-2">
                         <TrendingDown className="w-5 h-5 text-destructive" aria-hidden="true"/>
-                        <p className="text-xs text-muted-foreground">Despesas + Custos · {periodo}</p>
+                        <p className="text-xs text-muted-foreground">Meta Despesas · {periodo}</p>
                     </div>
                     <p className="text-lg font-bold text-destructive">
                         {isLoading ? "…" : dinheiro(stats.saidas)}

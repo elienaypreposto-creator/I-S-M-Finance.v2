@@ -554,7 +554,7 @@ export const DeleteContaBancariaParams = zod.object({
 
 export const GetPlanoContasResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -585,7 +585,7 @@ export const UpdatePlanoContaItemBody = zod.object({
 
 export const UpdatePlanoContaItemResponse = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -1399,7 +1399,7 @@ export const ApiV1FiliaisResponse = zod.array(ApiV1FiliaisResponseItem);
  */
 export const ApiV1PlanoContasResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),
@@ -1412,7 +1412,7 @@ export const ApiV1PlanoContasResponse = zod.array(ApiV1PlanoContasResponseItem);
  */
 export const ApiV1CategoriaPlanoContaResponseItem = zod.object({
   id: zod.number(),
-  tipo: zod.enum(["receita", "custo", "despesa"]),
+  tipo: zod.enum(["receita", "despesa"]),
   categoria: zod.string(),
   subcategoria: zod.string().optional(),
   codigo: zod.string().optional(),

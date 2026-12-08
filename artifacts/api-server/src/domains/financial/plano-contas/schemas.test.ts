@@ -45,6 +45,15 @@ describe("plano-contas schemas — só receita e despesa", () => {
     });
 
     it("edição sem tipo continua valendo (registro antigo não precisa mandar o tipo)", () => {
-        assert.equal(updatePlanoContaBodySchema.safeParse({grupo_dre: "custo"}).success, true);
+        assert.equal(updatePlanoContaBodySchema.safeParse({grupo_dre: "despesa"}).success, true);
+    });
+
+    it("recusa a linha da DRE \"custo\" (a plataforma só tem Receitas e Despesas)", () => {
+        for (const schema of [createPlanoContaBodySchema, updatePlanoContaBodySchema]) {
+            const r = schema.safeParse({tipo: "despesa", categoria: "Teste", grupo_dre: "custo"});
+            assert.equal(r.success, false);
+            assert.equal(r.error?.issues[0]?.message, "Linha da DRE inválida.");
+        }
+        assert.equal(createPlanoContaBodySchema.safeParse({tipo: "despesa", categoria: "Teste", grupo_dre: "deducao"}).success, true);
     });
 });

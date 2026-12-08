@@ -69,7 +69,7 @@ type MetaItem = {
     plano_conta_id: number;
     categoria: string | null;
     subcategoria?: string | null;
-    /** Tipo da conta do plano: receita ou despesa (custo só em cadastro antigo). */
+    /** Tipo da conta do plano: receita ou despesa. */
     tipo?: TipoCategoria | null;
     mes: number;
     valor_projetado: number;
@@ -161,7 +161,7 @@ function CelulasValores({v, grupo, dinheiro, inicioGrupo, destaque, semMeta}: {
 
 /** Nome da categoria; com tipo/caminho quando há outra de nome parecido (ou quando pedido). */
 function NomeCategoria({linha, mostrarTipo}: { linha: LinhaCategoriaMeta; mostrarTipo?: boolean }) {
-    const tag = mostrarTipo || linha.nomeParecido || linha.tipo === "custo";
+    const tag = mostrarTipo || linha.nomeParecido;
     return (
         <div className="min-w-0">
             <div className="flex items-center gap-2">
