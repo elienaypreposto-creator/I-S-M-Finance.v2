@@ -2,7 +2,8 @@
  * Conta do próprio usuário.
  *
  * GET    /me
- * PATCH  /me          nome, telefone, cargo
+ * PATCH  /me          nome, telefone, celular, cargo (o mesmo registro de Configurações > Usuários;
+ *                     os parceiros ligados ao usuário recebem nome e telefone na mesma transação)
  * POST   /me/senha    derruba as outras sessões
  * GET    /me/sessoes
  * DELETE /me/sessoes/:id
@@ -20,6 +21,8 @@ import {loginLockout} from "../services/login-lockout.service";
 import {mascararIp, sessoes} from "../services/sessoes.service";
 import {errorResponse, successResponse} from "../utils/response";
 import {avaliarTrocaSenha, MSG_SENHA_RECUSADA, patchMeSchema, trocaSenhaSchema} from "./me-conta";
+import {comoSuperadmin} from "../lib/superadmin-tx";
+import {propagarUsuarioParaParceiros} from "../lib/parceiro-usuario";
 
 const BCRYPT_SALT_ROUNDS = 12;
 const router = Router();
@@ -43,6 +46,7 @@ router.get("/me", async (req, res) => {
                 nome: usuariosTable.nome,
                 email: usuariosTable.email,
                 telefone: usuariosTable.telefone,
+                celular: usuariosTable.celular,
                 cargo: usuariosTable.cargo,
                 ultimo_acesso: usuariosTable.ultimo_acesso,
             })
@@ -70,14 +74,15 @@ router.get("/me", async (req, res) => {
 router.patch("/me", async (req, res) => {
     const parsed = patchMeSchema.safeParse(req.body);
     if (!parsed.success) {
-        return errorResponse(res, 400, "VALIDATION_ERROR", "Dados inválidos. Só nome, telefone e cargo podem ser alterados.");
+        return errorResponse(res, 400, "VALIDATION_ERROR", "Dados inválidos. Só nome, telefone, celular e cargo podem ser alterados.");
     }
     try {
-        const {nome, telefone, cargo} = parsed.data;
+        const {nome, telefone, celular, cargo} = parsed.data;
         const [atual] = await db
             .select({
                 nome: usuariosTable.nome,
                 telefone: usuariosTable.telefone,
+                celular: usuariosTable.celular,
                 cargo: usuariosTable.cargo,
             })
             .from(usuariosTable)
@@ -87,23 +92,33 @@ router.patch("/me", async (req, res) => {
             return errorResponse(res, 404, "NOT_FOUND", "Usuário não encontrado.");
         }
         req.auditAntes = atual;
-        const [item] = await db
-            .update(usuariosTable)
-            .set({
-                nome,
-                telefone: telefone ?? null,
-                cargo: cargo ?? null,
-                updated_at: new Date(),
-            })
-            .where(eq(usuariosTable.id, req.user!.id))
-            .returning({
-                id: usuariosTable.id,
-                nome: usuariosTable.nome,
-                email: usuariosTable.email,
-                telefone: usuariosTable.telefone,
-                cargo: usuariosTable.cargo,
-                ultimo_acesso: usuariosTable.ultimo_acesso,
-            });
+        // Usuário e parceiros ligados (em todas as empresas dele) na mesma transação.
+        const item = await comoSuperadmin(async (tx) => {
+            const [salvo] = await tx
+                .update(usuariosTable)
+                .set({
+                    nome,
+                    telefone: telefone ?? null,
+                    ...(celular !== undefined ? {celular} : {}),
+                    cargo: cargo ?? null,
+                    updated_at: new Date(),
+                })
+                .where(eq(usuariosTable.id, req.user!.id))
+                .returning({
+                    id: usuariosTable.id,
+                    nome: usuariosTable.nome,
+                    email: usuariosTable.email,
+                    telefone: usuariosTable.telefone,
+                    celular: usuariosTable.celular,
+                    cargo: usuariosTable.cargo,
+                    ultimo_acesso: usuariosTable.ultimo_acesso,
+                });
+            if (salvo) await propagarUsuarioParaParceiros(tx, salvo);
+            return salvo;
+        });
+        if (!item) {
+            return errorResponse(res, 404, "NOT_FOUND", "Usuário não encontrado.");
+        }
         return successResponse(res, {...item, empresa_id: req.user!.empresaId});
     } catch (error: unknown) {
         return errorResponse(res, 500, "INTERNAL_ERROR", "Erro ao salvar o perfil.", error);

@@ -152,6 +152,7 @@ type ModoModal = {tipo: "criar"} | {tipo: "editar"; empresa: EmpresaRow; ativar?
 
 function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
     const {toast} = useToast();
+    const {recarregarEmpresas} = useAuth();
     const queryClient = useQueryClient();
     const {confirm, ConfirmDialogProps} = useConfirm();
     const empresa = modo.tipo === "editar" ? modo.empresa : null;
@@ -205,6 +206,8 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
         },
         onSuccess: () => {
             void queryClient.invalidateQueries({queryKey: tenantQueryKey("admin-empresas")});
+            // Quem cria já fica vinculado: o seletor do topo mostra a empresa nova (e nome/ativação novos).
+            void recarregarEmpresas().catch(() => undefined);
             toast({title: !empresa ? "Empresa criada." : ativar ? "Empresa ativada." : "Empresa atualizada."});
             onClose();
         },

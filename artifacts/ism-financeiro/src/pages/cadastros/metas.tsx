@@ -547,11 +547,11 @@ export default function Metas() {
                     : "Planejamento orçamentário por categoria — somente consulta"}
                 actions={
                     <div className="flex gap-3">
-                        {/* Mesma preferência global de "Ocultar saldos" do menu do usuário. */}
+                        {/* Mesma preferência global do olho de saldos do Painel de Controle. */}
                         <button
                             type="button"
                             onClick={saldos.alternar}
-                            title="Vale para todo o sistema (mesma opção do menu do usuário)"
+                            title="Vale para todo o sistema (mesma opção do Painel de Controle)"
                             className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-medium transition-all"
                         >
                             {saldos.visivel

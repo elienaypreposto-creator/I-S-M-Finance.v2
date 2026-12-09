@@ -1,7 +1,8 @@
 /**
  * Perfil e senha da própria conta.
- * O usuário só altera nome, telefone e cargo. E-mail, superadmin, status
+ * O usuário só altera nome, telefone, celular e cargo. E-mail, superadmin, status
  * e permissões ficam de fora: o schema é strict e o update não espalha o body.
+ * Os dados são os mesmos da tabela `usuarios` que Configurações > Usuários edita.
  */
 
 import bcrypt from "bcryptjs";
@@ -17,10 +18,25 @@ const textoOpcional = (max: number) =>
         .optional()
         .transform((v) => (v == null || v === "" ? null : v));
 
+/**
+ * Campo de contato que pode ser apagado: vazio ou null grava NULL;
+ * ausente fica `undefined` (o update não mexe na coluna).
+ */
+export const textoLimpavel = (max: number) =>
+    z
+        .string()
+        .trim()
+        .max(max)
+        .nullable()
+        .optional()
+        .transform((v) => (v === undefined ? undefined : v === null || v === "" ? null : v));
+
 export const patchMeSchema = z
     .object({
         nome: z.string().trim().min(2, "Informe o nome.").max(120),
         telefone: textoOpcional(30),
+        // Ausente não apaga: cliente antigo (sem o campo) não zera o celular.
+        celular: textoLimpavel(30),
         cargo: textoOpcional(80),
     })
     .strict();

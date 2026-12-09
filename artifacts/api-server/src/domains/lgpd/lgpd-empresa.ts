@@ -320,6 +320,15 @@ export async function eliminarEmpresa(
                 DELETE FROM usuario_identidades_externas
                 WHERE usuario_id IN (${lista})
             `);
+            // Parceiro ligado ao titular em outra empresa: é cadastro daquela empresa, então
+            // fica como está (sem receber o "Titular eliminado"), só perde a ligação. Os desta
+            // empresa já saíram com a tabela parceiros acima.
+            await tx.execute(sql`
+                UPDATE parceiros
+                SET usuario_id = NULL,
+                    updated_at = now()
+                WHERE usuario_id IN (${lista})
+            `);
             await tx.execute(sql`
                 UPDATE usuarios
                 SET nome = 'Titular eliminado',

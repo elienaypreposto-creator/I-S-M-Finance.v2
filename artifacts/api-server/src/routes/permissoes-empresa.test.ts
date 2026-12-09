@@ -32,6 +32,7 @@ const {default: express} = await import("express");
 const {default: empresasRouter} = await import("./empresas");
 const {default: usuariosRouter} = await import("./usuarios");
 const {errorHandler} = await import("../middlewares/error-handler");
+const {definirExecutorSuperadmin} = await import("../lib/superadmin-tx");
 const {withPermission} = await import("../middlewares/withPermission");
 const {fetchPermissions} = await import("../services/permissions.service");
 const {PERMISSOES_ADMIN, codigoPermissaoCatalogoSchema} = await import("../constants/permissoes");
@@ -174,6 +175,8 @@ before(async () => {
     pg = new PGlite();
     await pg.exec(DDL);
     testDb = drizzle(pg, {schema});
+    // Em produção é withBypassRls (ism_admin); aqui, o mesmo banco de teste.
+    definirExecutorSuperadmin((work) => work(testDb as never));
 
     const app = express();
     app.use(express.json());
@@ -211,6 +214,7 @@ beforeEach(async () => {
 });
 
 after(async () => {
+    definirExecutorSuperadmin(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pg.close();
     const {closeDbPools} = await import("@workspace/db");
@@ -383,6 +387,12 @@ describe("ISMF-16 cenário 4: operação do ISM exige superadmin", () => {
         const criada = await chamar("POST", "/empresas", superadmin, novaEmpresa);
         assert.equal(criada.status, 201);
         assert.equal(criada.json.data.razao_social, "Empresa Tres Ltda");
+        // Quem criou já entra nela pelo seletor (vínculo admin ativo).
+        const {rows: vinc} = await pg.query<{papel: string; ativo: boolean}>(
+            "SELECT papel, ativo FROM usuario_empresas WHERE usuario_id = 10 AND empresa_id = $1",
+            [criada.json.data.id],
+        );
+        assert.deepEqual(vinc, [{papel: "admin", ativo: true}]);
 
         const lista = await chamar("GET", "/empresas", superadmin);
         assert.equal(lista.status, 200);

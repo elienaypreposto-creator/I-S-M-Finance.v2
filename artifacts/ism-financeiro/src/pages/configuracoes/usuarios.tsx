@@ -35,10 +35,13 @@ import {errosSenhaOpcional} from "@/lib/senha-policy";
 import {SenhaForca} from "@/components/auth/senha-forca";
 import {contarVisiveis, perfisBase, permissoesGranulares, todasPermissoes} from "@/lib/perfis-acesso";
 import {useAuth} from "@/hooks/use-auth";
+import {useAplicarCadastroUsuario} from "@/hooks/use-cadastro-usuario";
+import {digitosTelefone, mascararTelefone, telefoneParaApi} from "@/lib/telefone";
 import {UsuarioEmpresasModal} from "./usuario-empresas-modal";
 import {UsuarioGovadmSecao} from "./usuario-govadm-secao";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {tenantQueryKey} from "@/lib/tenant-query";
+import {invalidateRelated} from "@/lib/query-client";
 import {TableSkeleton} from "@/components/shared/table-skeleton";
 import {ConfirmDialog} from "@/components/shared/confirm-dialog";
 import {useConfirm} from "@/hooks/use-confirm";
@@ -78,14 +81,7 @@ type UsuarioRow = {
 };
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
-const digitsOnly = (v: string) => v.replace(/\D/g, "");
-
-function mascararTelefone(valor: string): string {
-    const n = digitsOnly(valor).slice(0, 11);
-    return n
-        .replace(/(\d{2})(\d)/, "($1) $2")
-        .replace(/(\d{5})(\d{1,4})$/, "$1-$2");
-}
+const digitsOnly = digitosTelefone;
 
 // ─── Schemas ───────────────────────────────────────────────────────────────────
 const baseUsuarioSchema = z.object({
@@ -598,7 +594,8 @@ interface UserModalProps {
     initialData?: UsuarioRow;
     onClose: () => void;
     isPending: boolean;
-    onSave: (values: UsuarioFormValues) => void;
+    /** parceiroId: o parceiro escolhido na lista (só na criação); fica ligado ao usuário. */
+    onSave: (values: UsuarioFormValues, parceiroId: number | null) => void;
     /** Mostra a seção "Acesso pelo GovADM" (só na edição, para quem edita usuários). */
     mostrarGovadm?: boolean;
     /** Senha recusada pelo servidor (WEAK_PASSWORD, ex.: vazada): vai para o campo Senha. Objeto novo a cada recusa. */
@@ -630,8 +627,8 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm, erro
             email: initialData?.email ?? "",
             cargo: initialData?.cargo ?? "",
             perfil_base: initialData?.perfil_base ?? "",
-            telefone: initialData?.telefone ?? "",
-            celular: initialData?.celular ?? "",
+            telefone: mascararTelefone(initialData?.telefone),
+            celular: mascararTelefone(initialData?.celular),
             ...(!isEdit && {senha: "", confirmarSenha: ""}),
         } as UsuarioFormValues,
     });
@@ -679,7 +676,7 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm, erro
     return (
         <Modal onClose={() => void handleRequestClose()}>
             <ModalHeader title={isEdit ? "Editar Usuário" : "Novo Usuário"}/>
-            <ModalForm onSubmit={handleSubmit(onSave)} noValidate>
+            <ModalForm onSubmit={handleSubmit((values) => onSave(values, parceiroSelecionadoId))} noValidate>
                 <ModalBody>
                     <div className={modalGridCls}>
                         <div>
@@ -866,6 +863,8 @@ export default function Usuarios() {
     const {toast} = useToast();
     const queryClient = useQueryClient();
     const {hasPermission, user} = useAuth();
+    const aplicarCadastro = useAplicarCadastroUsuario();
+    const meuId = user?.id;
     const canConcederPermissoes = hasPermission(PERM.ADMIN_PERMISSOES_CONCEDER);
     // Mesma permissão da rota PUT /usuarios/:id (e das rotas de identidades externas).
     const canEditarUsuarios = hasPermission(PERM.ADMIN_USUARIOS_EDITAR);
@@ -911,7 +910,7 @@ export default function Usuarios() {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data: CriarUsuarioFormValues) =>
+        mutationFn: ({parceiroId, ...data}: CriarUsuarioFormValues & {parceiroId: number | null}) =>
             fetchApiData<UsuarioRow>("/usuarios", {
                 method: "POST",
                 body: JSON.stringify({
@@ -923,6 +922,8 @@ export default function Usuarios() {
                     celular: digitsOnly(data.celular ?? "") || undefined,
                     // Vazia = o backend gera o código de primeiro acesso e manda por e-mail.
                     senha: data.senha || undefined,
+                    // O parceiro escolhido passa a receber o cadastro deste usuário.
+                    parceiro_id: parceiroId ?? undefined,
                 }),
             }),
         onSuccess: async (createdUser, variables) => {
@@ -932,7 +933,8 @@ export default function Usuarios() {
                     body: JSON.stringify({permissoes: perfisBase[variables.perfil_base]}),
                 }).catch(console.error);
             }
-            void queryClient.invalidateQueries({queryKey: tenantQueryKey("usuarios")});
+            // O parceiro escolhido ficou ligado ao usuário: a lista de parceiros também muda.
+            invalidateRelated(queryClient, "usuarios");
             toast({
                 title: "Usuário criado com sucesso.",
                 description: variables.senha
@@ -959,20 +961,24 @@ export default function Usuarios() {
                 body: JSON.stringify({
                     nome: data.nome,
                     email: data.email,
-                    cargo: data.cargo?.trim() || undefined,
+                    // Vazio vai como null para apagar (undefined deixaria o valor antigo).
+                    cargo: data.cargo?.trim() || null,
                     perfil_base: data.perfil_base?.trim() || undefined,
-                    telefone: digitsOnly(data.telefone ?? "") || undefined,
-                    celular: digitsOnly(data.celular ?? "") || undefined,
+                    telefone: telefoneParaApi(data.telefone),
+                    celular: telefoneParaApi(data.celular),
                 }),
             }).then((res) => ({user: res, variables: data})),
         onSuccess: async ({user, variables}) => {
-            if (canConcederPermissoes && variables.perfil_base && perfisBase[variables.perfil_base]) {
+            // As próprias permissões a API recusa (403): editar o próprio cadastro não as reaplica.
+            const ehOProprio = user.id === meuId;
+            if (canConcederPermissoes && !ehOProprio && variables.perfil_base && perfisBase[variables.perfil_base]) {
                 await fetchApiData(`/usuarios/${user.id}/permissoes`, {
                     method: "PUT",
                     body: JSON.stringify({permissoes: perfisBase[variables.perfil_base]}),
                 }).catch(console.error);
             }
-            void queryClient.invalidateQueries({queryKey: tenantQueryKey("usuarios")});
+            // Se editou o próprio cadastro, o cabeçalho e o menu mudam na hora; as listas buscam de novo.
+            aplicarCadastro(user);
             toast({title: "Usuário atualizado com sucesso."});
             closeUserModal();
         },
@@ -1055,11 +1061,11 @@ export default function Usuarios() {
         );
     };
 
-    const handleSave = (values: UsuarioFormValues) => {
+    const handleSave = (values: UsuarioFormValues, parceiroId: number | null) => {
         if (editingUsuario) {
             updateMutation.mutate({id: editingUsuario.id, data: values as EditarUsuarioFormValues});
         } else {
-            createMutation.mutate(values as CriarUsuarioFormValues);
+            createMutation.mutate({...(values as CriarUsuarioFormValues), parceiroId});
         }
     };
 
@@ -1242,8 +1248,8 @@ export default function Usuarios() {
                                                     <td className="px-5 py-4 text-xs text-muted-foreground">
                                                         {u.telefone || u.celular ? (
                                                             <div>
-                                                                {u.telefone && <p>{u.telefone}</p>}
-                                                                {u.celular && <p>{u.celular}</p>}
+                                                                {u.telefone && <p>{mascararTelefone(u.telefone)}</p>}
+                                                                {u.celular && <p>{mascararTelefone(u.celular)}</p>}
                                                             </div>
                                                         ) : (
                                                             <span className="opacity-40">-</span>
@@ -1330,7 +1336,7 @@ export default function Usuarios() {
                                                         </div>
                                                         <p className="text-xs text-muted-foreground truncate">{u.email}</p>
                                                         {(u.telefone || u.celular) && (
-                                                            <p className="text-xs text-muted-foreground mt-0.5">{u.telefone ?? u.celular}</p>
+                                                            <p className="text-xs text-muted-foreground mt-0.5">{mascararTelefone(u.telefone ?? u.celular)}</p>
                                                         )}
                                                     </div>
                                                 </div>
