@@ -4,6 +4,7 @@ import {Unlink} from "lucide-react";
 import {fetchApiData} from "@/lib/api-config";
 import {nomeEmpresa, tenantQueryKey} from "@/lib/tenant-query";
 import {useToast} from "@/hooks/use-toast";
+import {useAuth} from "@/hooks/use-auth";
 import {cn} from "@/lib/utils";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {
@@ -49,6 +50,7 @@ export function UsuarioEmpresasModal({
 }) {
     const {toast} = useToast();
     const queryClient = useQueryClient();
+    const {user, recarregarEmpresas} = useAuth();
     const [empresaId, setEmpresaId] = useState<number | "">("");
     const [papel, setPapel] = useState<"admin" | "membro">("membro");
 
@@ -64,6 +66,8 @@ export function UsuarioEmpresasModal({
 
     const invalidate = () => {
         void queryClient.invalidateQueries({queryKey: tenantQueryKey("usuario-empresas", usuarioId)});
+        // Os próprios vínculos mudaram: o seletor de empresa do topo atualiza sem relogar.
+        if (usuarioId === user?.id) void recarregarEmpresas().catch(() => undefined);
     };
 
     const upsert = useMutation({

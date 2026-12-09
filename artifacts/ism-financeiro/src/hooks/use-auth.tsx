@@ -55,6 +55,8 @@ type AuthContextValue = {
     login: (accessToken: string, userData: AuthUser, perms?: string[], empresas?: EmpresaVinculo[]) => void;
     logout: () => Promise<void>;
     definirUsuario: (parcial: Partial<AuthUser>) => void;
+    /** Relê os vínculos (GET /auth/me) depois de criar empresa ou mudar os próprios vínculos. */
+    recarregarEmpresas: () => Promise<void>;
     switchEmpresa: (empresaId: number) => Promise<void>;
     hasPermission: (permission: string) => boolean;
     isAuthenticated: boolean;
@@ -133,6 +135,11 @@ export function AuthProvider({children}: { children: ReactNode }) {
         setUser((atual) => (atual ? {...atual, ...parcial} : atual));
     }, []);
 
+    const recarregarEmpresas = useCallback(async () => {
+        const res = await fetchApi<MeResponse>("/auth/me");
+        if (Array.isArray(res?.data?.empresas)) setEmpresas(res.data.empresas);
+    }, []);
+
     const switchEmpresa = useCallback(async (empresaId: number) => {
         const res = await fetchApi<{ data: SessionPayload }>("/auth/switch-empresa", {
             method: "POST",
@@ -204,11 +211,12 @@ export function AuthProvider({children}: { children: ReactNode }) {
             login,
             logout,
             definirUsuario,
+            recarregarEmpresas,
             switchEmpresa,
             hasPermission,
             isAuthenticated: !!user,
         }),
-        [user, permissions, empresas, empresaAtiva, loading, login, logout, definirUsuario, switchEmpresa, hasPermission],
+        [user, permissions, empresas, empresaAtiva, loading, login, logout, definirUsuario, recarregarEmpresas, switchEmpresa, hasPermission],
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
