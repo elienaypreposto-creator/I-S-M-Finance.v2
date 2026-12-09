@@ -7,7 +7,8 @@
  *   editável) e aceita o mesmo valor reenviado pela tela;
  * - POST /usuarios com parceiro_id liga o parceiro escolhido;
  * - a lista com excluir_com_usuario esconde os ligados e os homônimos de usuários;
- * - o backfill da 0041 liga só o casamento 1 para 1 e roda de novo sem efeito.
+ * - o backfill da 0041 liga só o casamento 1 para 1, copia o cadastro do usuário para o
+ *   parceiro que ligou e roda de novo sem efeito.
  *
  * Rotas reais contra PGlite (superusuário, sem RLS), como em usuarios-empresas-vinculo.test.ts.
  */
@@ -350,27 +351,27 @@ describe("vínculos e lista", () => {
 });
 
 describe("backfill da 0041", () => {
-    it("liga só o casamento inequívoco por nome e roda de novo sem efeito", async () => {
+    it("liga só o casamento inequívoco por nome, copia o cadastro e roda de novo sem efeito", async () => {
         const banco = new PGlite();
         try {
             await banco.exec(DDL);
             await banco.exec(`
                 INSERT INTO empresas (id, razao_social, slug) VALUES (1, 'Um', 'um'), (2, 'Dois', 'dois');
-                INSERT INTO usuarios (id, nome, email, senha_hash) VALUES
-                    (1, 'José  da Silva', 'jose@t.local', 'x'),
-                    (2, 'Maria', 'maria1@t.local', 'x'),
-                    (3, 'MARIA', 'maria2@t.local', 'x'),
-                    (4, 'Pedro', 'pedro@t.local', 'x'),
-                    (5, 'Rita', 'rita@t.local', 'x');
+                INSERT INTO usuarios (id, nome, email, telefone, celular, senha_hash) VALUES
+                    (1, 'José  da Silva', 'jose@t.local', '', '(11) 97777-6666', 'x'),
+                    (2, 'Maria', 'maria1@t.local', '1133334444', NULL, 'x'),
+                    (3, 'MARIA', 'maria2@t.local', NULL, NULL, 'x'),
+                    (4, 'Pedro', 'pedro@t.local', NULL, NULL, 'x'),
+                    (5, 'Rita', 'rita@t.local', NULL, NULL, 'x');
                 INSERT INTO usuario_empresas (usuario_id, empresa_id, papel) VALUES
                     (1, 1, 'membro'), (2, 1, 'membro'), (3, 1, 'membro'), (4, 1, 'membro'), (5, 2, 'membro');
-                INSERT INTO parceiros (id, empresa_id, tipo_pessoa, nome) VALUES
-                    (1, 1, 'PF', ' jose DA silva '),  -- 1 para 1: liga ao usuário 1
-                    (2, 1, 'PF', 'Maria'),            -- dois usuários "maria": ambíguo
-                    (3, 1, 'PF', 'Pedro'),            -- dois parceiros "pedro": ambíguo
-                    (4, 1, 'PF', 'pedro'),
-                    (5, 1, 'PF', 'Rita'),             -- Rita é usuária só da empresa 2
-                    (6, 2, 'PF', 'Rita');             -- liga ao usuário 5
+                INSERT INTO parceiros (id, empresa_id, tipo_pessoa, nome, email, telefone) VALUES
+                    (1, 1, 'PF', ' jose DA silva ', 'velho@t.local', '1100000000'),  -- 1 para 1: liga ao usuário 1
+                    (2, 1, 'PF', 'Maria', 'velho@t.local', '1100000000'),            -- dois usuários "maria": ambíguo
+                    (3, 1, 'PF', 'Pedro', NULL, NULL),                              -- dois parceiros "pedro": ambíguo
+                    (4, 1, 'PF', 'pedro', NULL, NULL),
+                    (5, 1, 'PF', 'Rita', NULL, NULL),                               -- Rita é usuária só da empresa 2
+                    (6, 2, 'PF', 'Rita', 'velho@t.local', '1122223333');   -- liga ao usuário 5
             `);
             await aplicar0041(banco);
             const ligados = async () => (await banco.query<{id: number; usuario_id: number | null}>(
@@ -379,10 +380,28 @@ describe("backfill da 0041", () => {
             const esperado = [[1, 1], [2, null], [3, null], [4, null], [5, null], [6, 5]];
             assert.deepEqual(await ligados(), esperado);
 
-            // Segunda execução (e um parceiro ligado à mão depois) não muda nada.
+            const cadastros = async () => (await banco.query<{id: number; nome: string; email: string | null; telefone: string | null}>(
+                "SELECT id, nome, email, telefone FROM parceiros ORDER BY id",
+            )).rows.map((l) => [l.id, l.nome, l.email, l.telefone]);
+            // Ligados recebem o cadastro do usuário: telefone vazio cai no celular; sem
+            // nenhum dos dois, fica o telefone do parceiro. Só os dígitos. Os não ligados não mudam.
+            assert.deepEqual(await cadastros(), [
+                [1, "José  da Silva", "jose@t.local", "11977776666"],
+                [2, "Maria", "velho@t.local", "1100000000"],
+                [3, "Pedro", null, null],
+                [4, "pedro", null, null],
+                [5, "Rita", null, null],
+                [6, "Rita", "rita@t.local", "1122223333"],
+            ]);
+
+            // Segunda execução não muda nada: nem um parceiro ligado à mão depois, nem um
+            // ligado que foi editado depois (não é sobrescrito de novo).
             await banco.exec("UPDATE parceiros SET usuario_id = 2 WHERE id = 2");
+            await banco.exec("UPDATE parceiros SET telefone = '11955554444' WHERE id = 1");
+            const antes = await cadastros();
             await aplicar0041(banco);
             assert.deepEqual(await ligados(), [[1, 1], [2, 2], [3, null], [4, null], [5, null], [6, 5]]);
+            assert.deepEqual(await cadastros(), antes);
 
             // No máximo um parceiro por usuário em cada empresa.
             await assert.rejects(banco.exec("UPDATE parceiros SET usuario_id = 1 WHERE id = 3"));

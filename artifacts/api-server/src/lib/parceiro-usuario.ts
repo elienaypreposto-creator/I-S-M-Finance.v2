@@ -3,7 +3,8 @@
  *
  * O cadastro principal é `usuarios`: nome, e-mail e telefone do parceiro ligado vêm do
  * usuário e só mudam por Meu perfil ou Configurações > Usuários. O parceiro não tem
- * celular: o telefone dele recebe o telefone do usuário ou, sem telefone, o celular.
+ * celular: o telefone dele recebe o telefone do usuário ou, sem telefone, o celular, só
+ * com os dígitos (como a tela do parceiro grava). A 0041 usa a mesma regra no backfill.
  *
  * A propagação atravessa empresas (o usuário pode estar ligado a um parceiro em cada
  * empresa dele), então roda no executor do superadmin (`comoSuperadmin`), na mesma
@@ -24,6 +25,8 @@ export type CadastroDoUsuario = {
     celular: string | null;
 };
 
+const soDigitos = (v: string | null) => (v ?? "").replace(/\D/g, "");
+
 /** O que o parceiro ligado guarda do usuário. */
 export function contatoDoParceiro(
     usuario: Omit<CadastroDoUsuario, "id">,
@@ -31,7 +34,7 @@ export function contatoDoParceiro(
     return {
         nome: usuario.nome,
         email: usuario.email,
-        telefone: usuario.telefone || usuario.celular || null,
+        telefone: soDigitos(usuario.telefone) || soDigitos(usuario.celular) || null,
     };
 }
 

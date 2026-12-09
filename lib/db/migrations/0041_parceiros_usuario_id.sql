@@ -20,8 +20,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "parceiros_empresa_id_usuario_id_unique_idx"
 -- Backfill conservador: liga só o casamento inequívoco por nome (sem caixa/acento/espaços
 -- extras, como a 0038) entre um parceiro da empresa e um usuário vinculado a ela, e só se
 -- for 1 para 1 naquela empresa. Homônimos (dois parceiros ou dois usuários com o mesmo
--- nome na empresa) ficam sem ligação. Não copia dados: só liga.
--- Idempotente: só preenche onde está NULL e pula usuário já ligado naquela empresa.
+-- nome na empresa) ficam sem ligação. O parceiro ligado aqui recebe o cadastro do usuário
+-- (mesma regra da API: telefone do usuário ou, sem ele, o celular, só os dígitos como a
+-- tela do parceiro grava; sem nenhum, fica o do parceiro), para os campos travados na
+-- tela não ficarem com valor velho.
+-- Idempotente: só liga (e copia) onde usuario_id está NULL e pula usuário já ligado
+-- naquela empresa; rodar de novo não liga nem copia nada.
 WITH parceiro AS (
     SELECT id,
            empresa_id,
@@ -55,8 +59,15 @@ par AS (
     JOIN usuario u ON u.empresa_id = p.empresa_id AND u.nome = p.nome
 )
 UPDATE "parceiros" alvo
-SET "usuario_id" = par.usuario_id
+SET "usuario_id" = par.usuario_id,
+    "nome"       = u."nome",
+    "email"      = COALESCE(u."email", alvo."email"),
+    "telefone"   = COALESCE(NULLIF(regexp_replace(COALESCE(u."telefone", ''), '\D', '', 'g'), ''),
+                            NULLIF(regexp_replace(COALESCE(u."celular", ''), '\D', '', 'g'), ''),
+                            alvo."telefone"),
+    "updated_at" = now()
 FROM par
+JOIN "usuarios" u ON u.id = par.usuario_id
 WHERE alvo.id = par.parceiro_id
   AND alvo."usuario_id" IS NULL
   AND par.ligado_a IS NULL
