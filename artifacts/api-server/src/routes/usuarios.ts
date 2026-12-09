@@ -56,6 +56,7 @@ import {withPermission} from "../middlewares/withPermission";
 import {withSuperadmin} from "../middlewares/withSuperadmin";
 import {validateBody} from "../middlewares/validate";
 import {validatePermissoesGrant} from "../utils/permissoes-grant";
+import {textoLimpavel} from "./me-conta";
 import {
     PERM,
     codigoPermissaoCatalogoSchema,
@@ -86,7 +87,8 @@ const createUsuarioBodySchema = z.object({
     ),
 });
 
-const updateUsuarioBodySchema = z.object({
+// Cargo, telefone e celular: vazio/null apaga, ausente não mexe (como no PATCH /me).
+export const updateUsuarioBodySchema = z.object({
     nome: z
         .string()
         .trim()
@@ -98,10 +100,10 @@ const updateUsuarioBodySchema = z.object({
         .email("E-mail inválido.")
         .toLowerCase()
         .optional(),
-    cargo: z.string().trim().min(1).optional(),
+    cargo: textoLimpavel(100),
     perfil_base: z.string().trim().min(1).optional(),
-    telefone: z.string().trim().min(1).optional(),
-    celular: z.string().trim().min(1).optional(),
+    telefone: textoLimpavel(30),
+    celular: textoLimpavel(30),
     bloqueado: z.boolean().optional(),
     senha: z.preprocess(
         (v) =>
@@ -519,10 +521,10 @@ router.put(
                 updated_at: Date;
                 nome?: string;
                 email?: string;
-                cargo?: string;
+                cargo?: string | null;
                 perfil_base?: string;
-                telefone?: string;
-                celular?: string;
+                telefone?: string | null;
+                celular?: string | null;
                 bloqueado?: boolean;
                 senha_hash?: string;
             };
@@ -585,10 +587,13 @@ router.put(
                 );
             }
 
+            // A tela de edição sempre reenvia o e-mail (campo travado): só derruba as
+            // sessões se ele mudou de fato, senão quem edita o próprio cadastro cai no login.
+            const emailMudou = email !== undefined && email !== antes?.email;
             if (
                 bloqueado === true ||
                 senha !== undefined ||
-                email !== undefined
+                emailMudou
             ) {
                 await revokeAllTokensForUser(id);
             }

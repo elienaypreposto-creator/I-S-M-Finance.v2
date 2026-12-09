@@ -2,7 +2,7 @@
  * Conta do próprio usuário.
  *
  * GET    /me
- * PATCH  /me          nome, telefone, cargo
+ * PATCH  /me          nome, telefone, celular, cargo (o mesmo registro de Configurações > Usuários)
  * POST   /me/senha    derruba as outras sessões
  * GET    /me/sessoes
  * DELETE /me/sessoes/:id
@@ -43,6 +43,7 @@ router.get("/me", async (req, res) => {
                 nome: usuariosTable.nome,
                 email: usuariosTable.email,
                 telefone: usuariosTable.telefone,
+                celular: usuariosTable.celular,
                 cargo: usuariosTable.cargo,
                 ultimo_acesso: usuariosTable.ultimo_acesso,
             })
@@ -70,14 +71,15 @@ router.get("/me", async (req, res) => {
 router.patch("/me", async (req, res) => {
     const parsed = patchMeSchema.safeParse(req.body);
     if (!parsed.success) {
-        return errorResponse(res, 400, "VALIDATION_ERROR", "Dados inválidos. Só nome, telefone e cargo podem ser alterados.");
+        return errorResponse(res, 400, "VALIDATION_ERROR", "Dados inválidos. Só nome, telefone, celular e cargo podem ser alterados.");
     }
     try {
-        const {nome, telefone, cargo} = parsed.data;
+        const {nome, telefone, celular, cargo} = parsed.data;
         const [atual] = await db
             .select({
                 nome: usuariosTable.nome,
                 telefone: usuariosTable.telefone,
+                celular: usuariosTable.celular,
                 cargo: usuariosTable.cargo,
             })
             .from(usuariosTable)
@@ -92,6 +94,7 @@ router.patch("/me", async (req, res) => {
             .set({
                 nome,
                 telefone: telefone ?? null,
+                ...(celular !== undefined ? {celular} : {}),
                 cargo: cargo ?? null,
                 updated_at: new Date(),
             })
@@ -101,6 +104,7 @@ router.patch("/me", async (req, res) => {
                 nome: usuariosTable.nome,
                 email: usuariosTable.email,
                 telefone: usuariosTable.telefone,
+                celular: usuariosTable.celular,
                 cargo: usuariosTable.cargo,
                 ultimo_acesso: usuariosTable.ultimo_acesso,
             });

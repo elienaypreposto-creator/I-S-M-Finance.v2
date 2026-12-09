@@ -400,3 +400,32 @@ describe("POST /usuarios/:id/senha-unica", () => {
         assert.equal(r.status, 400);
     });
 });
+
+describe("PUT /usuarios/:id (cadastro do usuário)", () => {
+    const revogados = async () => {
+        const {rows} = await pg.query<{revogado: boolean}>("SELECT revogado FROM refresh_tokens WHERE usuario_id = 30");
+        return rows.map((t) => t.revogado);
+    };
+
+    it("reenviar o mesmo e-mail (campo travado na tela) não derruba as sessões; vazio apaga o contato", async () => {
+        await pg.query("UPDATE usuarios SET telefone = '6133334444', celular = '61988887777', cargo = 'Analista' WHERE id = 30");
+        const r = await chamar("PUT", "/usuarios/30", ADMIN, {
+            nome: "Rita Alvo",
+            email: "alvo@teste.local",
+            telefone: null,
+            celular: "",
+            cargo: null,
+        });
+        assert.equal(r.status, 200, JSON.stringify(r.json));
+        assert.equal(r.json.data.telefone, null);
+        assert.equal(r.json.data.celular, null);
+        assert.equal(r.json.data.cargo, null);
+        assert.deepEqual(await revogados(), [false], "sessão continua");
+    });
+
+    it("trocar o e-mail derruba as sessões", async () => {
+        const r = await chamar("PUT", "/usuarios/30", ADMIN, {email: "rita.nova@teste.local"});
+        assert.equal(r.status, 200, JSON.stringify(r.json));
+        assert.deepEqual(await revogados(), [true]);
+    });
+});

@@ -21,11 +21,15 @@ import {
     modalBtnSecondaryCls,
 } from "@/components/ui/modal-responsivo";
 import {formatarQuando, iniciaisDe} from "./formatos";
+import {useAplicarCadastroUsuario} from "@/hooks/use-cadastro-usuario";
+import {mascararTelefone, telefoneParaApi, telefoneValido} from "@/lib/telefone";
 
 type Perfil = {
+    id: number;
     nome: string;
     email: string;
     telefone: string | null;
+    celular: string | null;
     cargo: string | null;
     ultimo_acesso: string | null;
     ultimo_acesso_dispositivo: string | null;
@@ -41,17 +45,20 @@ export function PerfilModal({
     foco: "perfil" | "preferencias";
     onClose: () => void;
 }) {
-    const {user, definirUsuario} = useAuth();
+    const {user} = useAuth();
+    const aplicarCadastro = useAplicarCadastroUsuario();
     const {toast} = useToast();
     const nomeId = useId();
     const emailId = useId();
     const telId = useId();
+    const celId = useId();
     const cargoId = useId();
     const homeId = useId();
     const [carregando, setCarregando] = useState(true);
     const [salvando, setSalvando] = useState(false);
     const [nome, setNome] = useState(user?.nome ?? "");
-    const [telefone, setTelefone] = useState(user?.telefone ?? "");
+    const [telefone, setTelefone] = useState(mascararTelefone(user?.telefone));
+    const [celular, setCelular] = useState(mascararTelefone(user?.celular));
     const [cargo, setCargo] = useState(user?.cargo ?? "");
     const [email, setEmail] = useState(user?.email ?? "");
     // Acesso anterior, não o login desta sessão (user.ultimo_acesso é o mais recente).
@@ -59,6 +66,8 @@ export function PerfilModal({
     const [dispositivo, setDispositivo] = useState<string | null>(null);
     const [prefs, setPrefs] = useState<PreferenciasUsuario>(() => lerPreferencias(user?.id));
     const [erroNome, setErroNome] = useState<string | null>(null);
+    const [erroTelefone, setErroTelefone] = useState<string | null>(null);
+    const [erroCelular, setErroCelular] = useState<string | null>(null);
 
     useEffect(() => {
         let ativo = true;
@@ -66,7 +75,8 @@ export function PerfilModal({
             .then((perfil) => {
                 if (!ativo) return;
                 setNome(perfil.nome ?? "");
-                setTelefone(perfil.telefone ?? "");
+                setTelefone(mascararTelefone(perfil.telefone));
+                setCelular(mascararTelefone(perfil.celular));
                 setCargo(perfil.cargo ?? "");
                 setEmail(perfil.email ?? "");
                 setAnterior(perfil.acesso_anterior);
@@ -85,26 +95,27 @@ export function PerfilModal({
         e.preventDefault();
         if (!user) return;
         const nomeLimpo = nome.trim();
-        if (nomeLimpo.length < 2) {
-            setErroNome("Informe o nome.");
-            return;
-        }
-        setErroNome(null);
+        const nomeOk = nomeLimpo.length >= 2;
+        const telOk = telefoneValido(telefone);
+        const celOk = telefoneValido(celular);
+        setErroNome(nomeOk ? null : "Informe o nome.");
+        setErroTelefone(telOk ? null : "Telefone inválido - informe DDD + número (10 ou 11 dígitos)");
+        setErroCelular(celOk ? null : "Celular inválido - informe DDD + número (10 ou 11 dígitos)");
+        if (!nomeOk || !telOk || !celOk) return;
         setSalvando(true);
         try {
             const atualizado = await fetchApiData<Perfil>("/me", {
                 method: "PATCH",
                 body: JSON.stringify({
                     nome: nomeLimpo,
-                    telefone: telefone.trim(),
+                    // Só dígitos, como em Configurações > Usuários; vazio apaga.
+                    telefone: telefoneParaApi(telefone),
+                    celular: telefoneParaApi(celular),
                     cargo: cargo.trim(),
                 }),
             });
-            definirUsuario({
-                nome: atualizado.nome,
-                telefone: atualizado.telefone,
-                cargo: atualizado.cargo,
-            });
+            // Mesmo registro de Configurações > Usuários: cabeçalho, menu e listas mudam na hora.
+            aplicarCadastro(atualizado);
             const gravou = gravarPreferencias(user.id, {
                 paginaInicial: prefs.paginaInicial,
                 ocultarSaldos: lerPreferencias(user.id).ocultarSaldos,
@@ -208,13 +219,43 @@ export function PerfilModal({
                                         <input
                                             id={telId}
                                             value={telefone}
-                                            onChange={(e) => setTelefone(e.target.value)}
+                                            onChange={(e) => setTelefone(mascararTelefone(e.target.value))}
                                             inputMode="tel"
                                             autoComplete="tel"
+                                            placeholder="(11) 3456-7890"
+                                            aria-invalid={erroTelefone ? true : undefined}
+                                            aria-describedby={erroTelefone ? `${telId}-erro` : undefined}
                                             className="w-full rounded-xl bg-black/30 border border-white/10 px-3 py-2.5 text-sm text-white outline-none focus:border-primary"
                                         />
+                                        {erroTelefone && (
+                                            <p id={`${telId}-erro`} className="mt-1 text-xs text-destructive" role="alert">
+                                                {erroTelefone}
+                                            </p>
+                                        )}
                                     </div>
                                     <div>
+                                        <label className="block text-xs font-semibold text-muted-foreground mb-1"
+                                               htmlFor={celId}>
+                                            Celular
+                                        </label>
+                                        <input
+                                            id={celId}
+                                            value={celular}
+                                            onChange={(e) => setCelular(mascararTelefone(e.target.value))}
+                                            inputMode="tel"
+                                            autoComplete="tel"
+                                            placeholder="(11) 99999-9999"
+                                            aria-invalid={erroCelular ? true : undefined}
+                                            aria-describedby={erroCelular ? `${celId}-erro` : undefined}
+                                            className="w-full rounded-xl bg-black/30 border border-white/10 px-3 py-2.5 text-sm text-white outline-none focus:border-primary"
+                                        />
+                                        {erroCelular && (
+                                            <p id={`${celId}-erro`} className="mt-1 text-xs text-destructive" role="alert">
+                                                {erroCelular}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="sm:col-span-2">
                                         <label className="block text-xs font-semibold text-muted-foreground mb-1"
                                                htmlFor={cargoId}>
                                             Cargo
