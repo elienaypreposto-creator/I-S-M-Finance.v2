@@ -1,5 +1,5 @@
 /**
- * Preferências do menu do usuário.
+ * Preferências do usuário (Meu perfil e o olho de saldos do Painel de Controle).
  * Só neste navegador, por usuário. Falha de storage não quebra a tela.
  */
 

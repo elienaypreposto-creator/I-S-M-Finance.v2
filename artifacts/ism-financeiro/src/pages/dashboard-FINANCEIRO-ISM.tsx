@@ -41,6 +41,7 @@ import {useSaldosVisiveis} from "@/components/conta/saldos-visiveis";
 import {GraficoOculto} from "@/components/conta/grafico-oculto";
 import {fetchApiData} from "@/lib/api-config";
 import {SaldoGeralCard} from "@/components/dashboard/saldo-geral-card";
+import {BotaoSaldos} from "@/components/conta/botao-saldos";
 import {formatarData, formatarDiaMes, hojeIsoLocal, intervaloEixoDias} from "@/lib/datas";
 import {formatarEixoMoeda} from "@/lib/eixo-moeda";
 
@@ -789,7 +790,8 @@ export default function Dashboard() {
                 title="Painel de Controle"
                 description="Visão geral financeira e indicadores da ISM Tecnologia"
                 actions={
-                    <div className="flex gap-3">
+                    <div className="flex items-center gap-3">
+                        <BotaoSaldos/>
                         <ExportDropdown getData={getExportData} isLoading={exportIsLoading}/>
                     </div>
                 }
