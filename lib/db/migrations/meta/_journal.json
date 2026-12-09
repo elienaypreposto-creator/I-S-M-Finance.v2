@@ -288,6 +288,13 @@
       "when": 1790169100000,
       "tag": "0040_lancamentos_recorrencia",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1790169200000,
+      "tag": "0041_parceiros_usuario_id",
+      "breakpoints": true
     }
   ]
 }

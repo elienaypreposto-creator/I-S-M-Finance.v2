@@ -29,6 +29,45 @@ describe("PATCH /me", () => {
             assert.equal("email" in ok.data, false);
         }
     });
+
+    it("aceita o celular; vazio apaga e ausente não mexe", () => {
+        const com = patchMeSchema.safeParse({nome: "Jose Testino", celular: " 61988887777 "});
+        assert.equal(com.success && com.data.celular, "61988887777");
+
+        const vazio = patchMeSchema.safeParse({nome: "Jose Testino", celular: ""});
+        assert.equal(vazio.success && vazio.data.celular, null);
+
+        const ausente = patchMeSchema.safeParse({nome: "Jose Testino"});
+        assert.equal(ausente.success, true);
+        assert.equal(ausente.success && ausente.data.celular, undefined);
+    });
+});
+
+describe("PUT /usuarios/:id (Configurações > Usuários)", () => {
+    it("vazio ou null apaga cargo, telefone e celular; ausente não mexe", async () => {
+        process.env.JWT_SECRET ??= "segredo-de-teste-do-perfil";
+        const {updateUsuarioBodySchema} = await import("./usuarios");
+
+        const limpa = updateUsuarioBodySchema.safeParse({nome: "Rita Alvo", telefone: "", celular: null, cargo: " "});
+        assert.equal(limpa.success, true);
+        if (limpa.success) {
+            assert.equal(limpa.data.telefone, null);
+            assert.equal(limpa.data.celular, null);
+            assert.equal(limpa.data.cargo, null);
+        }
+
+        const parcial = updateUsuarioBodySchema.safeParse({bloqueado: true});
+        assert.equal(parcial.success, true);
+        if (parcial.success) {
+            assert.equal(parcial.data.telefone, undefined);
+            assert.equal(parcial.data.celular, undefined);
+            assert.equal(parcial.data.cargo, undefined);
+        }
+
+        const valor = updateUsuarioBodySchema.safeParse({celular: "61988887777"});
+        assert.equal(valor.success && valor.data.celular, "61988887777");
+        assert.equal(updateUsuarioBodySchema.safeParse({celular: "9".repeat(31)}).success, false);
+    });
 });
 
 describe("POST /me/senha", () => {

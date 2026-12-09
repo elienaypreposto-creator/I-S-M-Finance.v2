@@ -34,6 +34,9 @@ const QUERY_DEPENDENCIES: Record<string, string[]> = {
     "plano-contas": ["dashboard", "relatorio", "lancamentos"],
     parceiros: ["lancamentos"],
     metas: ["dashboard"],
+    // Nome do usuário aparece no filtro e nos cartões do Kanban (join com `usuarios`).
+    // Parceiro ligado ao usuário recebe nome, e-mail e telefone dele (e o lançamento mostra o parceiro).
+    usuarios: ["kanban-usuarios-filtro", "kanban-cards", "parceiros", "lancamentos"],
 };
 
 /** Invalida a família `key` (prefixada com empresaId) e os dependentes. */

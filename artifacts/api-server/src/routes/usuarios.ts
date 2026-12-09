@@ -56,6 +56,14 @@ import {withPermission} from "../middlewares/withPermission";
 import {withSuperadmin} from "../middlewares/withSuperadmin";
 import {validateBody} from "../middlewares/validate";
 import {validatePermissoesGrant} from "../utils/permissoes-grant";
+import {textoLimpavel} from "./me-conta";
+import {comoSuperadmin} from "../lib/superadmin-tx";
+import {
+    contatoDoParceiro,
+    desligarParceirosDaEmpresa,
+    mexeNoContato,
+    propagarUsuarioParaParceiros,
+} from "../lib/parceiro-usuario";
 import {
     PERM,
     codigoPermissaoCatalogoSchema,
@@ -77,6 +85,8 @@ const createUsuarioBodySchema = z.object({
     cargo: z.string().trim().min(1).optional(),
     telefone: z.string().trim().min(1).optional(),
     celular: z.string().trim().min(1).optional(),
+    // Parceiro escolhido na tela (contato copiado dele): fica ligado ao usuário novo.
+    parceiro_id: z.coerce.number().int().positive().optional(),
     senha: z.preprocess(
         (v) =>
             typeof v === "string" && v.trim() === ""
@@ -86,7 +96,8 @@ const createUsuarioBodySchema = z.object({
     ),
 });
 
-const updateUsuarioBodySchema = z.object({
+// Cargo, telefone e celular: vazio/null apaga, ausente não mexe (como no PATCH /me).
+export const updateUsuarioBodySchema = z.object({
     nome: z
         .string()
         .trim()
@@ -98,10 +109,10 @@ const updateUsuarioBodySchema = z.object({
         .email("E-mail inválido.")
         .toLowerCase()
         .optional(),
-    cargo: z.string().trim().min(1).optional(),
+    cargo: textoLimpavel(100),
     perfil_base: z.string().trim().min(1).optional(),
-    telefone: z.string().trim().min(1).optional(),
-    celular: z.string().trim().min(1).optional(),
+    telefone: textoLimpavel(30),
+    celular: textoLimpavel(30),
     bloqueado: z.boolean().optional(),
     senha: z.preprocess(
         (v) =>
@@ -231,6 +242,7 @@ router.post(
                 perfil_base,
                 telefone,
                 celular,
+                parceiro_id,
                 senha,
             } = req.body as CreateUsuarioBody;
 
@@ -272,23 +284,41 @@ router.post(
 
             const {empresaId} = requireTenant(req);
 
+            // Com parceiro_id: o parceiro escolhido na tela (da empresa ativa, ainda sem
+            // usuário). Sem ele: o parceiro de mesmo nome, só para conferir as flags.
             const [parceiro] = await db
                 .select({
                     id: parceirosTable.id,
                     tipos: parceirosTable.tipos,
+                    usuario_id: parceirosTable.usuario_id,
                 })
                 .from(parceirosTable)
                 .where(
                     tenantWhere(
                         parceirosTable,
                         empresaId,
-                        ilike(
-                            parceirosTable.nome,
-                            nome.trim(),
-                        ),
+                        parceiro_id !== undefined
+                            ? eq(parceirosTable.id, parceiro_id)
+                            : ilike(
+                                  parceirosTable.nome,
+                                  nome.trim(),
+                              ),
                     ),
                 )
                 .limit(1);
+
+            if (parceiro_id !== undefined && !parceiro) {
+                return errorResponse(res, 404, "NOT_FOUND", "Parceiro não encontrado.");
+            }
+
+            if (parceiro_id !== undefined && parceiro?.usuario_id != null) {
+                return errorResponse(
+                    res,
+                    422,
+                    "PARCEIRO_JA_LIGADO",
+                    "Este parceiro já está ligado a outro usuário.",
+                );
+            }
 
             if (parceiro) {
                 const tipos = (parceiro.tipos ?? []) as string[];
@@ -359,6 +389,14 @@ router.post(
                     papel: "membro",
                     ativo: true,
                 });
+
+                // Liga o parceiro escolhido; o cadastro dele passa a ser o do usuário.
+                if (parceiro_id !== undefined) {
+                    await db
+                        .update(parceirosTable)
+                        .set({usuario_id: user.id, ...contatoDoParceiro(user), updated_at: new Date()})
+                        .where(tenantWhere(parceirosTable, empresaId, eq(parceirosTable.id, parceiro_id)));
+                }
 
                 return user;
             })();
@@ -519,10 +557,10 @@ router.put(
                 updated_at: Date;
                 nome?: string;
                 email?: string;
-                cargo?: string;
+                cargo?: string | null;
                 perfil_base?: string;
-                telefone?: string;
-                celular?: string;
+                telefone?: string | null;
+                celular?: string | null;
                 bloqueado?: boolean;
                 senha_hash?: string;
             };
@@ -570,11 +608,18 @@ router.put(
                 updateData.senha_hash = await bcrypt.hash(senha, BCRYPT_SALT_ROUNDS);
             }
 
-            const [item] = await db
-                .update(usuariosTable)
-                .set(updateData)
-                .where(eq(usuariosTable.id, id))
-                .returning(USUARIO_PUBLIC_COLS);
+            // Nome, e-mail, telefone ou celular: os parceiros ligados ao usuário (em todas
+            // as empresas dele) recebem o mesmo cadastro, na mesma transação.
+            const propagar = mexeNoContato(req.body as Record<string, unknown>);
+            const item = await comoSuperadmin(async (tx) => {
+                const [salvo] = await tx
+                    .update(usuariosTable)
+                    .set(updateData)
+                    .where(eq(usuariosTable.id, id))
+                    .returning(USUARIO_PUBLIC_COLS);
+                if (salvo && propagar) await propagarUsuarioParaParceiros(tx, salvo);
+                return salvo;
+            });
 
             if (!item) {
                 return errorResponse(
@@ -585,10 +630,13 @@ router.put(
                 );
             }
 
+            // A tela de edição sempre reenvia o e-mail (campo travado): só derruba as
+            // sessões se ele mudou de fato, senão quem edita o próprio cadastro cai no login.
+            const emailMudou = email !== undefined && email !== antes?.email;
             if (
                 bloqueado === true ||
                 senha !== undefined ||
-                email !== undefined
+                emailMudou
             ) {
                 await revokeAllTokensForUser(id);
             }
@@ -1026,7 +1074,8 @@ router.get(
                 );
             }
 
-            const items = await db
+            // Vínculos de todas as empresas: a RLS da sessão só mostraria a empresa ativa.
+            const items = await comoSuperadmin((tx) => tx
                 .select({
                     id: usuarioEmpresasTable.id,
                     usuario_id:
@@ -1054,7 +1103,7 @@ router.get(
                         usuarioEmpresasTable.usuario_id,
                         id,
                     ),
-                );
+                ));
 
             return successResponse(
                 res,
@@ -1103,20 +1152,41 @@ router.put(
                 typeof upsertVinculoBodySchema
             >;
 
-            const [empresa] = await db
-                .select({
-                    id: empresasTable.id,
-                })
-                .from(empresasTable)
-                .where(
-                    eq(
-                        empresasTable.id,
-                        empresa_id,
-                    ),
-                )
-                .limit(1);
+            // Superadmin vincula em qualquer empresa: fora da RLS da empresa ativa (ism_admin).
+            const resultado = await comoSuperadmin(async (tx) => {
+                const [empresa] = await tx
+                    .select({id: empresasTable.id})
+                    .from(empresasTable)
+                    .where(eq(empresasTable.id, empresa_id))
+                    .limit(1);
+                if (!empresa) return {tipo: "sem-empresa" as const};
 
-            if (!empresa) {
+                const [existente] = await tx
+                    .select({id: usuarioEmpresasTable.id})
+                    .from(usuarioEmpresasTable)
+                    .where(and(
+                        eq(usuarioEmpresasTable.usuario_id, id),
+                        eq(usuarioEmpresasTable.empresa_id, empresa_id),
+                    ))
+                    .limit(1);
+
+                if (existente) {
+                    const [item] = await tx
+                        .update(usuarioEmpresasTable)
+                        .set({papel, ativo})
+                        .where(eq(usuarioEmpresasTable.id, existente.id))
+                        .returning();
+                    return {tipo: "atualizado" as const, item};
+                }
+
+                const [item] = await tx
+                    .insert(usuarioEmpresasTable)
+                    .values({usuario_id: id, empresa_id, papel, ativo})
+                    .returning();
+                return {tipo: "criado" as const, item};
+            });
+
+            if (resultado.tipo === "sem-empresa") {
                 return errorResponse(
                     res,
                     404,
@@ -1125,73 +1195,24 @@ router.put(
                 );
             }
 
-            const [existente] = await db
-                .select({
-                    id: usuarioEmpresasTable.id,
-                })
-                .from(usuarioEmpresasTable)
-                .where(
-                    and(
-                        eq(
-                            usuarioEmpresasTable.usuario_id,
-                            id,
-                        ),
-                        eq(
-                            usuarioEmpresasTable.empresa_id,
-                            empresa_id,
-                        ),
-                    ),
-                )
-                .limit(1);
-
-            if (existente) {
-                const [item] = await db
-                    .update(usuarioEmpresasTable)
-                    .set({
-                        papel,
-                        ativo,
-                    })
-                    .where(
-                        eq(
-                            usuarioEmpresasTable.id,
-                            existente.id,
-                        ),
-                    )
-                    .returning();
-
-                invalidateTenantCache(
-                    id,
-                    empresa_id,
-                );
-
-                if (!ativo) {
-                    await denylistUser(id);
-                }
-
-                return successResponse(
-                    res,
-                    item,
-                );
-            }
-
-            const [item] = await db
-                .insert(usuarioEmpresasTable)
-                .values({
-                    usuario_id: id,
-                    empresa_id,
-                    papel,
-                    ativo,
-                })
-                .returning();
-
             invalidateTenantCache(
                 id,
                 empresa_id,
             );
 
+            if (resultado.tipo === "atualizado") {
+                if (!ativo) {
+                    await denylistUser(id);
+                }
+                return successResponse(
+                    res,
+                    resultado.item,
+                );
+            }
+
             return successResponse(
                 res,
-                item,
+                resultado.item,
                 null,
                 201,
             );
@@ -1236,45 +1257,41 @@ router.delete(
                 );
             }
 
-            const ativos = await db
-                .select({
-                    id: usuarioEmpresasTable.id,
-                })
-                .from(usuarioEmpresasTable)
-                .where(
-                    and(
-                        eq(
-                            usuarioEmpresasTable.usuario_id,
-                            id,
-                        ),
-                        eq(
-                            usuarioEmpresasTable.ativo,
-                            true,
-                        ),
-                    ),
-                );
+            // Conta e apaga vínculos de todas as empresas (a RLS da sessão só veria a ativa).
+            const resultado = await comoSuperadmin(async (tx) => {
+                const ativos = await tx
+                    .select({id: usuarioEmpresasTable.id})
+                    .from(usuarioEmpresasTable)
+                    .where(and(
+                        eq(usuarioEmpresasTable.usuario_id, id),
+                        eq(usuarioEmpresasTable.ativo, true),
+                    ));
 
-            const [alvo] = await db
-                .select({
-                    id: usuarioEmpresasTable.id,
-                    ativo: usuarioEmpresasTable.ativo,
-                })
-                .from(usuarioEmpresasTable)
-                .where(
-                    and(
-                        eq(
-                            usuarioEmpresasTable.usuario_id,
-                            id,
-                        ),
-                        eq(
-                            usuarioEmpresasTable.empresa_id,
-                            empresaId,
-                        ),
-                    ),
-                )
-                .limit(1);
+                const [alvo] = await tx
+                    .select({
+                        id: usuarioEmpresasTable.id,
+                        ativo: usuarioEmpresasTable.ativo,
+                    })
+                    .from(usuarioEmpresasTable)
+                    .where(and(
+                        eq(usuarioEmpresasTable.usuario_id, id),
+                        eq(usuarioEmpresasTable.empresa_id, empresaId),
+                    ))
+                    .limit(1);
 
-            if (!alvo) {
+                if (!alvo) return "sem-vinculo" as const;
+                if (alvo.ativo && ativos.length <= 1) return "ultimo" as const;
+
+                await tx
+                    .delete(usuarioEmpresasTable)
+                    .where(eq(usuarioEmpresasTable.id, alvo.id));
+                // Fora da empresa, ninguém dela edita mais esse usuário: o parceiro de lá
+                // continua, mas volta a ser um cadastro solto (editável).
+                await desligarParceirosDaEmpresa(tx, id, empresaId);
+                return "removido" as const;
+            });
+
+            if (resultado === "sem-vinculo") {
                 return errorResponse(
                     res,
                     404,
@@ -1283,10 +1300,7 @@ router.delete(
                 );
             }
 
-            if (
-                alvo.ativo &&
-                ativos.length <= 1
-            ) {
+            if (resultado === "ultimo") {
                 return errorResponse(
                     res,
                     422,
@@ -1294,15 +1308,6 @@ router.delete(
                     "Não é possível remover o último vínculo ativo do usuário.",
                 );
             }
-
-            await db
-                .delete(usuarioEmpresasTable)
-                .where(
-                    eq(
-                        usuarioEmpresasTable.id,
-                        alvo.id,
-                    ),
-                );
 
             invalidateTenantCache(
                 id,

@@ -2,8 +2,10 @@ import {Router} from "express";
 import {z} from "zod";
 import {and, desc, eq, ne} from "drizzle-orm";
 import {db} from "@workspace/db";
-import {empresasTable} from "@workspace/db/schema";
+import {empresasTable, usuarioEmpresasTable} from "@workspace/db/schema";
 import {requireTenant} from "../lib/tenant-scope";
+import {comoSuperadmin} from "../lib/superadmin-tx";
+import {invalidateTenantCache} from "../middlewares/tenant";
 import {withSuperadmin} from "../middlewares/withSuperadmin";
 import {withPermission} from "../middlewares/withPermission";
 import {PERM} from "../constants/permissoes";
@@ -15,7 +17,8 @@ const CNPJ_INVALIDO_MSG = "CNPJ inválido: confira os 14 caracteres (numérico o
 
 /**
  * Cadastro de empresas (tenants), ISMF-16:
- * - listar todas e criar: operação do ISM, só `superadmin` (withSuperadmin);
+ * - listar todas e criar: operação do ISM, só `superadmin` (withSuperadmin); quem cria
+ *   já fica vinculado como admin da nova empresa (aparece no seletor do topo);
  * - editar: superadmin edita qualquer uma; quem tem `admin:empresas:editar` edita
  *   só a empresa da sessão, e só os dados cadastrais (razão social, fantasia, CNPJ).
  */
@@ -112,18 +115,31 @@ router.post("/empresas", withSuperadmin, validateBody(createEmpresaBodySchema), 
             }
         }
 
-        const [item] = await db
-            .insert(empresasTable)
-            .values({
-                razao_social: body.razao_social,
-                nome_fantasia: body.nome_fantasia?.trim() || null,
-                cnpj,
-                slug,
-                ativa: body.ativa ?? true,
-                dpa_representante: body.dpa_representante,
-                dpa_assinado_em: new Date(),
-            })
-            .returning();
+        // Empresa e vínculo de quem criou (admin, ativo) na mesma transação, como ism_admin:
+        // o vínculo é de outra empresa que não a ativa, e a RLS de usuario_empresas recusaria.
+        const usuarioId = req.user!.id;
+        const item = await comoSuperadmin(async (tx) => {
+            const [empresa] = await tx
+                .insert(empresasTable)
+                .values({
+                    razao_social: body.razao_social,
+                    nome_fantasia: body.nome_fantasia?.trim() || null,
+                    cnpj,
+                    slug,
+                    ativa: body.ativa ?? true,
+                    dpa_representante: body.dpa_representante,
+                    dpa_assinado_em: new Date(),
+                })
+                .returning();
+            await tx.insert(usuarioEmpresasTable).values({
+                usuario_id: usuarioId,
+                empresa_id: empresa.id,
+                papel: "admin",
+                ativo: true,
+            });
+            return empresa;
+        });
+        invalidateTenantCache(usuarioId, item.id);
 
         return successResponse(res, item, null, 201);
     } catch (e) {
