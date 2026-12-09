@@ -45,6 +45,11 @@ const DDL = `
         id serial PRIMARY KEY, usuario_id integer NOT NULL, empresa_id integer NOT NULL, papel text NOT NULL,
         ativo boolean NOT NULL DEFAULT true, created_at timestamp NOT NULL DEFAULT now()
     );
+    -- Parceiros ligados ao usuário (0041): a rota desliga/propaga.
+    CREATE TABLE parceiros (
+        id serial PRIMARY KEY, empresa_id integer NOT NULL, nome text NOT NULL, email text, telefone text,
+        usuario_id integer, updated_at timestamp NOT NULL DEFAULT now()
+    );
 `;
 
 const SEED = `

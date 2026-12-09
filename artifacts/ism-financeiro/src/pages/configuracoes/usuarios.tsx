@@ -41,6 +41,7 @@ import {UsuarioEmpresasModal} from "./usuario-empresas-modal";
 import {UsuarioGovadmSecao} from "./usuario-govadm-secao";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {tenantQueryKey} from "@/lib/tenant-query";
+import {invalidateRelated} from "@/lib/query-client";
 import {TableSkeleton} from "@/components/shared/table-skeleton";
 import {ConfirmDialog} from "@/components/shared/confirm-dialog";
 import {useConfirm} from "@/hooks/use-confirm";
@@ -593,7 +594,8 @@ interface UserModalProps {
     initialData?: UsuarioRow;
     onClose: () => void;
     isPending: boolean;
-    onSave: (values: UsuarioFormValues) => void;
+    /** parceiroId: o parceiro escolhido na lista (só na criação); fica ligado ao usuário. */
+    onSave: (values: UsuarioFormValues, parceiroId: number | null) => void;
     /** Mostra a seção "Acesso pelo GovADM" (só na edição, para quem edita usuários). */
     mostrarGovadm?: boolean;
     /** Senha recusada pelo servidor (WEAK_PASSWORD, ex.: vazada): vai para o campo Senha. Objeto novo a cada recusa. */
@@ -674,7 +676,7 @@ function UserModal({initialData, onClose, isPending, onSave, mostrarGovadm, erro
     return (
         <Modal onClose={() => void handleRequestClose()}>
             <ModalHeader title={isEdit ? "Editar Usuário" : "Novo Usuário"}/>
-            <ModalForm onSubmit={handleSubmit(onSave)} noValidate>
+            <ModalForm onSubmit={handleSubmit((values) => onSave(values, parceiroSelecionadoId))} noValidate>
                 <ModalBody>
                     <div className={modalGridCls}>
                         <div>
@@ -908,7 +910,7 @@ export default function Usuarios() {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data: CriarUsuarioFormValues) =>
+        mutationFn: ({parceiroId, ...data}: CriarUsuarioFormValues & {parceiroId: number | null}) =>
             fetchApiData<UsuarioRow>("/usuarios", {
                 method: "POST",
                 body: JSON.stringify({
@@ -920,6 +922,8 @@ export default function Usuarios() {
                     celular: digitsOnly(data.celular ?? "") || undefined,
                     // Vazia = o backend gera o código de primeiro acesso e manda por e-mail.
                     senha: data.senha || undefined,
+                    // O parceiro escolhido passa a receber o cadastro deste usuário.
+                    parceiro_id: parceiroId ?? undefined,
                 }),
             }),
         onSuccess: async (createdUser, variables) => {
@@ -929,7 +933,8 @@ export default function Usuarios() {
                     body: JSON.stringify({permissoes: perfisBase[variables.perfil_base]}),
                 }).catch(console.error);
             }
-            void queryClient.invalidateQueries({queryKey: tenantQueryKey("usuarios")});
+            // O parceiro escolhido ficou ligado ao usuário: a lista de parceiros também muda.
+            invalidateRelated(queryClient, "usuarios");
             toast({
                 title: "Usuário criado com sucesso.",
                 description: variables.senha
@@ -1056,11 +1061,11 @@ export default function Usuarios() {
         );
     };
 
-    const handleSave = (values: UsuarioFormValues) => {
+    const handleSave = (values: UsuarioFormValues, parceiroId: number | null) => {
         if (editingUsuario) {
             updateMutation.mutate({id: editingUsuario.id, data: values as EditarUsuarioFormValues});
         } else {
-            createMutation.mutate(values as CriarUsuarioFormValues);
+            createMutation.mutate({...(values as CriarUsuarioFormValues), parceiroId});
         }
     };
 

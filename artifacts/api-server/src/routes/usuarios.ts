@@ -59,6 +59,12 @@ import {validatePermissoesGrant} from "../utils/permissoes-grant";
 import {textoLimpavel} from "./me-conta";
 import {comoSuperadmin} from "../lib/superadmin-tx";
 import {
+    contatoDoParceiro,
+    desligarParceirosDaEmpresa,
+    mexeNoContato,
+    propagarUsuarioParaParceiros,
+} from "../lib/parceiro-usuario";
+import {
     PERM,
     codigoPermissaoCatalogoSchema,
 } from "../constants/permissoes";
@@ -79,6 +85,8 @@ const createUsuarioBodySchema = z.object({
     cargo: z.string().trim().min(1).optional(),
     telefone: z.string().trim().min(1).optional(),
     celular: z.string().trim().min(1).optional(),
+    // Parceiro escolhido na tela (contato copiado dele): fica ligado ao usuário novo.
+    parceiro_id: z.coerce.number().int().positive().optional(),
     senha: z.preprocess(
         (v) =>
             typeof v === "string" && v.trim() === ""
@@ -234,6 +242,7 @@ router.post(
                 perfil_base,
                 telefone,
                 celular,
+                parceiro_id,
                 senha,
             } = req.body as CreateUsuarioBody;
 
@@ -275,23 +284,41 @@ router.post(
 
             const {empresaId} = requireTenant(req);
 
+            // Com parceiro_id: o parceiro escolhido na tela (da empresa ativa, ainda sem
+            // usuário). Sem ele: o parceiro de mesmo nome, só para conferir as flags.
             const [parceiro] = await db
                 .select({
                     id: parceirosTable.id,
                     tipos: parceirosTable.tipos,
+                    usuario_id: parceirosTable.usuario_id,
                 })
                 .from(parceirosTable)
                 .where(
                     tenantWhere(
                         parceirosTable,
                         empresaId,
-                        ilike(
-                            parceirosTable.nome,
-                            nome.trim(),
-                        ),
+                        parceiro_id !== undefined
+                            ? eq(parceirosTable.id, parceiro_id)
+                            : ilike(
+                                  parceirosTable.nome,
+                                  nome.trim(),
+                              ),
                     ),
                 )
                 .limit(1);
+
+            if (parceiro_id !== undefined && !parceiro) {
+                return errorResponse(res, 404, "NOT_FOUND", "Parceiro não encontrado.");
+            }
+
+            if (parceiro_id !== undefined && parceiro?.usuario_id != null) {
+                return errorResponse(
+                    res,
+                    422,
+                    "PARCEIRO_JA_LIGADO",
+                    "Este parceiro já está ligado a outro usuário.",
+                );
+            }
 
             if (parceiro) {
                 const tipos = (parceiro.tipos ?? []) as string[];
@@ -362,6 +389,14 @@ router.post(
                     papel: "membro",
                     ativo: true,
                 });
+
+                // Liga o parceiro escolhido; o cadastro dele passa a ser o do usuário.
+                if (parceiro_id !== undefined) {
+                    await db
+                        .update(parceirosTable)
+                        .set({usuario_id: user.id, ...contatoDoParceiro(user), updated_at: new Date()})
+                        .where(tenantWhere(parceirosTable, empresaId, eq(parceirosTable.id, parceiro_id)));
+                }
 
                 return user;
             })();
@@ -573,11 +608,18 @@ router.put(
                 updateData.senha_hash = await bcrypt.hash(senha, BCRYPT_SALT_ROUNDS);
             }
 
-            const [item] = await db
-                .update(usuariosTable)
-                .set(updateData)
-                .where(eq(usuariosTable.id, id))
-                .returning(USUARIO_PUBLIC_COLS);
+            // Nome, e-mail, telefone ou celular: os parceiros ligados ao usuário (em todas
+            // as empresas dele) recebem o mesmo cadastro, na mesma transação.
+            const propagar = mexeNoContato(req.body as Record<string, unknown>);
+            const item = await comoSuperadmin(async (tx) => {
+                const [salvo] = await tx
+                    .update(usuariosTable)
+                    .set(updateData)
+                    .where(eq(usuariosTable.id, id))
+                    .returning(USUARIO_PUBLIC_COLS);
+                if (salvo && propagar) await propagarUsuarioParaParceiros(tx, salvo);
+                return salvo;
+            });
 
             if (!item) {
                 return errorResponse(
@@ -1243,6 +1285,9 @@ router.delete(
                 await tx
                     .delete(usuarioEmpresasTable)
                     .where(eq(usuarioEmpresasTable.id, alvo.id));
+                // Fora da empresa, ninguém dela edita mais esse usuário: o parceiro de lá
+                // continua, mas volta a ser um cadastro solto (editável).
+                await desligarParceirosDaEmpresa(tx, id, empresaId);
                 return "removido" as const;
             });
 

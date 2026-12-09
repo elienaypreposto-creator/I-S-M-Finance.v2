@@ -1,10 +1,69 @@
-import {count, eq, not, sql} from "drizzle-orm";
+import {count, eq, getTableColumns, sql} from "drizzle-orm";
 import {db} from "@workspace/db";
-import {lancamentosTable, parceirosTable, usuariosTable} from "@workspace/db/schema";
+import {lancamentosTable, parceirosTable, usuarioEmpresasTable, usuariosTable} from "@workspace/db/schema";
 import {AppError} from "../../../utils/app-error";
 import {tenantWhere, withEmpresaId} from "../../../lib/tenant-scope";
+import {CAMPOS_DO_USUARIO} from "../../../lib/parceiro-usuario";
 import type {CreateParceiroBody, ListParceirosQuery, UpdateParceiroBody} from "./schemas";
 import {montarWhereParceiros} from "./parceiros.filtros";
+
+/** Colunas do parceiro + nome do usuário ligado (para o aviso dos campos travados). */
+const COLUNAS_PARCEIRO = {
+    ...getTableColumns(parceirosTable),
+    usuario_nome: sql<string | null>`(SELECT ${usuariosTable.nome} FROM ${usuariosTable} WHERE ${usuariosTable.id} = ${parceirosTable.usuario_id})`,
+};
+
+/**
+ * Parceiro "com usuário": ligado por usuario_id. Os não ligados cujo nome (sem caixa e sem
+ * espaços nas pontas) é o de um usuário desta empresa também contam: são os homônimos que
+ * a 0041 não ligou por serem ambíguos, e antes da ligação o vínculo era só pelo nome.
+ */
+const COM_USUARIO = sql`(
+    ${parceirosTable.usuario_id} IS NOT NULL
+    OR EXISTS (
+        SELECT 1
+        FROM ${usuariosTable}
+        JOIN ${usuarioEmpresasTable} ON ${usuarioEmpresasTable.usuario_id} = ${usuariosTable.id}
+        WHERE ${usuarioEmpresasTable.empresa_id} = ${parceirosTable.empresa_id}
+          AND lower(btrim(${usuariosTable.nome})) = lower(btrim(${parceirosTable.nome}))
+    )
+)`;
+
+/**
+ * Parceiro ligado a um usuário: nome, e-mail e telefone vêm do cadastro do usuário.
+ * Valor igual ao gravado é descartado (a tela reenvia o formulário inteiro); valor
+ * diferente é recusado com 422, apontando onde editar.
+ */
+async function semCamposDoUsuario(
+    empresaId: number,
+    id: number,
+    payload: UpdateParceiroBody,
+): Promise<UpdateParceiroBody> {
+    const enviados = CAMPOS_DO_USUARIO.filter((campo) => payload[campo] !== undefined);
+    if (enviados.length === 0) return payload;
+
+    const [atual] = await db
+        .select(COLUNAS_PARCEIRO)
+        .from(parceirosTable)
+        .where(tenantWhere(parceirosTable, empresaId, eq(parceirosTable.id, id)))
+        .limit(1);
+    if (!atual) {
+        throw new AppError(404, "NOT_FOUND", "Parceiro não encontrado.");
+    }
+    if (atual.usuario_id == null) return payload;
+
+    const alterados = enviados.filter((campo) => (payload[campo] ?? null) !== (atual[campo] ?? null));
+    if (alterados.length > 0) {
+        throw new AppError(
+            422,
+            "CAMPOS_DO_USUARIO",
+            `Nome, e-mail e telefone deste parceiro são os dados do usuário ${atual.usuario_nome ?? atual.nome}; edite em Meu perfil ou Configurações > Usuários.`,
+        );
+    }
+    const resto: UpdateParceiroBody = {...payload};
+    for (const campo of enviados) delete resto[campo];
+    return resto;
+}
 
 export const parceirosService = {
     async list(empresaId: number, query: ListParceirosQuery) {
@@ -14,21 +73,13 @@ export const parceirosService = {
         const where = montarWhereParceiros(
             empresaId,
             query,
-            // Exclui parceiros que já estão vinculados a um usuário
-            // WHERE nome NOT IN (SELECT nome FROM usuarios)
-            excluir_com_usuario
-                ? not(
-                      sql`${parceirosTable.nome}
-                    IN (SELECT nome FROM
-                    ${usuariosTable}
-                    )`,
-                  )
-                : undefined,
+            // Exclui parceiros que já têm usuário (ver COM_USUARIO).
+            excluir_com_usuario ? sql`NOT ${COM_USUARIO}` : undefined,
         );
 
         const [totalResult] = await db.select({count: count()}).from(parceirosTable).where(where);
         const items = await db
-            .select()
+            .select(COLUNAS_PARCEIRO)
             .from(parceirosTable)
             .where(where)
             .limit(limit)
@@ -81,7 +132,7 @@ export const parceirosService = {
 
     async getById(empresaId: number, id: number) {
         const [item] = await db
-            .select()
+            .select(COLUNAS_PARCEIRO)
             .from(parceirosTable)
             .where(tenantWhere(parceirosTable, empresaId, eq(parceirosTable.id, id)))
             .limit(1);
@@ -93,6 +144,7 @@ export const parceirosService = {
     },
 
     async update(empresaId: number, id: number, payload: UpdateParceiroBody) {
+        payload = await semCamposDoUsuario(empresaId, id, payload);
         const LIFECYCLE_KEYS = new Set(["status", "ativo", "bloqueado"]);
         const isLifecycleOnly = Object.keys(payload).every((k) => LIFECYCLE_KEYS.has(k));
 
@@ -112,17 +164,17 @@ export const parceirosService = {
         }
 
         const {empresa_id: _ignored, ...safePayload} = payload as UpdateParceiroBody & {empresa_id?: unknown};
-        const [item] = await db
+        const [alterado] = await db
             .update(parceirosTable)
             .set({...safePayload, updated_at: new Date()})
             .where(tenantWhere(parceirosTable, empresaId, eq(parceirosTable.id, id)))
-            .returning();
+            .returning({id: parceirosTable.id});
 
-        if (!item) {
+        if (!alterado) {
             throw new AppError(404, "NOT_FOUND", "Parceiro não encontrado.");
         }
 
-        return item;
+        return this.getById(empresaId, id);
     },
 
     async remove(empresaId: number, id: number) {

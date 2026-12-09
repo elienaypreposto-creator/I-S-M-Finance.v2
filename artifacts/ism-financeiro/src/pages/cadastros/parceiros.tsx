@@ -23,6 +23,7 @@ import {
     X,
     AlertTriangle,
     Landmark,
+    Info,
 } from "lucide-react";
 import {useQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 import {useToast} from "@/hooks/use-toast";
@@ -116,7 +117,16 @@ export type ParceiroRow = {
     bloqueado: boolean;
     chaves_pix: unknown;
     dados_bancarios: unknown;
+    /** Usuário ligado: nome, e-mail e telefone vêm do cadastro dele (somente leitura aqui). */
+    usuario_id?: number | null;
+    usuario_nome?: string | null;
 };
+
+/** Aviso dos campos travados de um parceiro ligado a usuário. */
+export function avisoParceiroDoUsuario(p: Pick<ParceiroRow, "usuario_id" | "usuario_nome" | "nome">): string | null {
+    if (p.usuario_id == null) return null;
+    return `Dados do usuário ${p.usuario_nome ?? p.nome}; edite em Meu perfil ou Configurações > Usuários.`;
+}
 
 function tiposArray(t: unknown): string[] {
     return Array.isArray(t) ? (t as string[]) : [];
@@ -660,6 +670,10 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
     const {toast} = useToast();
     const [showConfirmCancel, setShowConfirmCancel] = useState(false);
     const isEdit = !!initialData;
+    // Parceiro ligado a usuário: nome, e-mail e telefone ficam travados (o cadastro é o do usuário).
+    const avisoUsuario = initialData ? avisoParceiroDoUsuario(initialData) : null;
+    const travado = avisoUsuario !== null;
+    const travadoCls = travado ? " opacity-70 cursor-not-allowed" : "";
 
     const {data: departamentos = []} = useQuery({
         queryKey: tenantQueryKey("departamentos"),
@@ -715,10 +729,14 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
 
     const saveMutation = useMutation({
         mutationFn: (values: ParceiroFormValues) => {
-            const body = parceiroFormToApiBody(
+            const completo = parceiroFormToApiBody(
                 values,
                 isEdit ? {ativo: initialData.ativo, bloqueado: initialData.bloqueado} : undefined,
             );
+            // Travados não vão no corpo: a API recusa mudá-los num parceiro ligado.
+            const body = travado
+                ? (({nome: _n, email: _e, telefone: _t, ...resto}) => resto)(completo)
+                : completo;
             if (isEdit)
                 return fetchApiData<ParceiroRow>(`/parceiros/${initialData.id}`, {
                     method: "PUT",
@@ -772,6 +790,14 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
             <ModalForm onSubmit={handleSubmit((v) => saveMutation.mutate(v))} noValidate>
                 <ModalBody>
                     <div className={modalGridCls}>
+                        {avisoUsuario && (
+                            <p role="note" data-testid="aviso-parceiro-usuario"
+                               className="col-span-full flex items-start gap-2 border border-primary/30 bg-primary/5 rounded-xl p-3 text-xs text-primary/90 font-medium">
+                                <Info aria-hidden="true" className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                                {avisoUsuario}
+                            </p>
+                        )}
+
                         {/* Tipo de Pessoa */}
                         <div role="group" aria-labelledby="parceiro-tipo-pessoa-label">
                             <span id="parceiro-tipo-pessoa-label" className={labelCls}>Tipo de Pessoa *</span>
@@ -800,7 +826,8 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
                             <label htmlFor="parceiro-nome" className={labelCls}>
                                 {tipoPessoa === "PF" ? "Nome Completo *" : "Razão Social *"}
                             </label>
-                            <input id="parceiro-nome" {...register("nomeRazao")} className={fieldCls(!!errors.nomeRazao)}
+                            <input id="parceiro-nome" {...register("nomeRazao")} className={fieldCls(!!errors.nomeRazao) + travadoCls}
+                                   readOnly={travado} aria-readonly={travado || undefined}
                                    aria-invalid={!!errors.nomeRazao}
                                    placeholder={tipoPessoa === "PF" ? "Ex.: João da Silva" : "Ex.: Tech Solutions S.A."}/>
                             {errors.nomeRazao &&
@@ -843,7 +870,8 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
                         {/* E-mail */}
                         <div>
                             <label htmlFor="parceiro-email" className={labelCls}>E-mail</label>
-                            <input id="parceiro-email" {...register("email")} type="email" className={fieldCls(!!errors.email)}
+                            <input id="parceiro-email" {...register("email")} type="email" className={fieldCls(!!errors.email) + travadoCls}
+                                   readOnly={travado} aria-readonly={travado || undefined}
                                    aria-invalid={!!errors.email}
                                    placeholder="email@exemplo.com.br"/>
                             {errors.email &&
@@ -855,10 +883,11 @@ export function NovoParceiroModal({onClose, initialData, onSaved, returnFocusTo}
                             <label htmlFor="parceiro-telefone" className={labelCls}>Telefone</label>
                             <Controller name="telefone" control={control} render={({field}) => (
                                 <input id="parceiro-telefone" value={field.value}
+                                       readOnly={travado} aria-readonly={travado || undefined}
                                        onChange={(e) => field.onChange(mascararTelefone(e.target.value))}
                                        onBlur={field.onBlur}
                                        aria-invalid={!!errors.telefone}
-                                       className={fieldCls(!!errors.telefone)} placeholder="(11) 99999-0000"/>
+                                       className={fieldCls(!!errors.telefone) + travadoCls} placeholder="(11) 99999-0000"/>
                             )}/>
                             {errors.telefone &&
                                 <p className="text-xs text-destructive mt-1">{errors.telefone.message}</p>}

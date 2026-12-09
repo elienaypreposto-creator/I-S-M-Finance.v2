@@ -25,6 +25,7 @@ const {default: express} = await import("express");
 const {default: usuariosRouter} = await import("./usuarios");
 const {default: authRouter} = await import("./auth");
 const {errorHandler} = await import("../middlewares/error-handler");
+const {definirExecutorSuperadmin} = await import("../lib/superadmin-tx");
 
 type TestUser = {id: number; email: string; empresaId: number; permissions: string[]; superadmin: boolean};
 
@@ -66,6 +67,11 @@ const DDL = `
         id serial PRIMARY KEY, usuario_id integer NOT NULL, token_hash text NOT NULL UNIQUE,
         expires_at timestamp NOT NULL, revogado boolean NOT NULL DEFAULT false,
         created_at timestamp NOT NULL DEFAULT now()
+    );
+    -- Parceiros ligados ao usuário (0041): a rota desliga/propaga.
+    CREATE TABLE parceiros (
+        id serial PRIMARY KEY, empresa_id integer NOT NULL, nome text NOT NULL, email text, telefone text,
+        usuario_id integer, updated_at timestamp NOT NULL DEFAULT now()
     );
 `;
 
@@ -207,6 +213,8 @@ before(async () => {
     pg = new PGlite();
     await pg.exec(DDL);
     testDb = drizzle(pg, {schema});
+    // PUT /usuarios/:id grava usuário e parceiros ligados como superadmin (ism_admin em produção).
+    definirExecutorSuperadmin((work) => work(testDb as never));
 
     const app = express();
     app.use(express.json());
@@ -248,6 +256,7 @@ beforeEach(async () => {
 
 after(async () => {
     desligarSmtp();
+    definirExecutorSuperadmin(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await smtp.close();
     await pg.close();
