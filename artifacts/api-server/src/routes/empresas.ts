@@ -199,7 +199,7 @@ router.patch("/empresas/:id", withPermission(PERM.ADMIN_EMPRESAS_EDITAR), valida
                     res,
                     422,
                     "DPA_AUSENTE",
-                    "A empresa só fica ativa com o representante que aceitou o DPA.",
+                    "A empresa só fica ativa depois que alguém dela aceita o termo de tratamento de dados (LGPD).",
                 );
             }
         }
