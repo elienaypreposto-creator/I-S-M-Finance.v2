@@ -1261,6 +1261,16 @@ router.post(
             return errorResponse(res, e.status, e.code, e.message, e.detail);
         }
         const {parsed} = parsedOrErr;
+        // Extrato sem movimento é lido (a pré-análise mostra período e saldo), mas não
+        // vira extrato vazio: mesma regra de "nada a importar" das linhas repetidas.
+        if (parsed.transacoes.length === 0) {
+            return errorResponse(
+                res,
+                409,
+                "CONFLICT",
+                "Este extrato não tem movimentações no período. Nada a importar.",
+            );
+        }
         const enriched = enrichTransacoesComHash(conta_id, parsed.transacoes);
 
         const hashes = enriched.map((t) => t.hash_linha);
