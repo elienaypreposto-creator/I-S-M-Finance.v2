@@ -399,7 +399,7 @@ export default function Lancamentos() {
             if (meta?.truncado) {
                 toast({
                     title: "Exportação parcial",
-                    description: `O filtro tem ${meta.total.toLocaleString("pt-BR")} lançamentos; o arquivo traz os ${meta.limite.toLocaleString("pt-BR")} mais recentes. Refine os filtros para exportar o restante.`,
+                    description: `O filtro tem ${meta.total.toLocaleString("pt-BR")} lançamentos; o arquivo traz os ${meta.limite.toLocaleString("pt-BR")} primeiros, na ordem da lista (mês corrente, próximos meses e depois os anteriores). Refine os filtros para exportar o restante.`,
                 });
             }
         } catch {

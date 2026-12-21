@@ -123,7 +123,7 @@ function MinhaEmpresa() {
                     </label>
                     <p className="text-xs text-muted-foreground">
                         Identificador: <span className="font-mono">{empresa.slug}</span> · {empresa.ativa ? "Ativa" : "Inativa"}.
-                        Ativação e aceite do DPA são feitos pelo ISM.
+                        Ativação e aceite do termo de tratamento de dados (LGPD) são feitos pelo ISM.
                     </p>
                     <button
                         type="submit"
@@ -147,12 +147,12 @@ export default function AdminEmpresas() {
     return <TodasEmpresas isSuperadmin={isSuperadmin}/>;
 }
 
-/** Modal da empresa: criar, editar ou informar o representante do DPA para ativar. */
+/** Modal da empresa: criar, editar ou informar quem aceita o termo de tratamento de dados (DPA) para ativar. */
 type ModoModal = {tipo: "criar"} | {tipo: "editar"; empresa: EmpresaRow; ativar?: boolean};
 
 function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
     const {toast} = useToast();
-    const {recarregarEmpresas} = useAuth();
+    const {user, recarregarEmpresas} = useAuth();
     const queryClient = useQueryClient();
     const {confirm, ConfirmDialogProps} = useConfirm();
     const empresa = modo.tipo === "editar" ? modo.empresa : null;
@@ -163,9 +163,10 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
             razao: empresa?.razao_social ?? "",
             fantasia: empresa?.nome_fantasia ?? "",
             cnpj: mascararCnpj(empresa?.cnpj ?? ""),
-            dpa: empresa?.dpa_representante ?? "",
+            // Na criação, quem cadastra costuma ser o representante: já vem com o nome dele (editável).
+            dpa: empresa ? (empresa.dpa_representante ?? "") : (user?.nome ?? ""),
         }),
-        [empresa],
+        [empresa, user?.nome],
     );
     const [razao, setRazao] = useState(inicial.razao);
     const [fantasia, setFantasia] = useState(inicial.fantasia);
@@ -224,8 +225,8 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
     const dpaErro = dpaOk
         ? null
         : dpa.trim().length === 0
-          ? "Informe o nome do representante que aceita o DPA."
-          : "O nome do representante precisa de pelo menos 2 caracteres.";
+          ? "Informe o nome da pessoa que aceita o termo de tratamento de dados."
+          : "O nome precisa de pelo menos 2 letras.";
     const mostrarRazaoErro = !!razaoErro && !!tocados.razao;
     const mostrarDpaErro = !!dpaErro && (!!tocados.dpa || !razaoErro);
 
@@ -254,7 +255,7 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
                     {ativar && (
                         <p className="mb-4 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
                             <ShieldAlert aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5"/>
-                            A empresa só fica ativa com o representante que aceitou o DPA. Informe o nome para ativar.
+                            Para ativar, informe quem, na empresa, aceita o termo de tratamento de dados pessoais (LGPD).
                         </p>
                     )}
                     <div className={modalGridCls}>
@@ -298,7 +299,7 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
                         </div>
                         <div>
                             <label htmlFor="empresa-dpa-representante" className={labelCls}>
-                                Representante que aceita o DPA{dpaObrigatorio ? " *" : ""}
+                                Quem aceita o termo de tratamento de dados (LGPD){dpaObrigatorio ? " *" : ""}
                             </label>
                             <input
                                 id="empresa-dpa-representante"
@@ -315,8 +316,8 @@ function EmpresaModal({modo, onClose}: {modo: ModoModal; onClose: () => void}) {
                             )}
                             <p id="empresa-dpa-ajuda" className="text-xs text-muted-foreground/70 mt-1.5">
                                 {empresa?.dpa_assinado_em
-                                    ? `Aceite registrado em ${formatarData(empresa.dpa_assinado_em)}. Trocar o nome registra um novo aceite.`
-                                    : "O aceite é registrado com a data de hoje ao salvar."}
+                                    ? `Termo aceito em ${formatarData(empresa.dpa_assinado_em)}. Trocar o nome registra um novo aceite com a data de hoje.`
+                                    : "Nome da pessoa da empresa que concorda com o termo de tratamento de dados pessoais (DPA). O aceite fica registrado com esse nome e a data de hoje."}
                             </p>
                         </div>
                     </div>
@@ -374,7 +375,7 @@ function TodasEmpresas({isSuperadmin}: {isSuperadmin: boolean}) {
 
     const {confirm, ConfirmDialogProps} = useConfirm();
 
-    // Sem aceite do DPA a API não ativa: abre o modal para informar o representante.
+    // Sem aceite do termo (DPA) a API não ativa: abre o modal para informar quem aceita.
     // Desativar tira o acesso de todos os usuários da empresa: pede confirmação.
     const alternarAtiva = async (e: EmpresaRow) => {
         if (!e.ativa && !e.dpa_assinado_em) {
@@ -480,7 +481,7 @@ function TodasEmpresas({isSuperadmin}: {isSuperadmin: boolean}) {
                                             {e.ativa ? "Ativa" : "Inativa"}
                                         </span>
                                         {!e.dpa_assinado_em && (
-                                            <span className="block text-[11px] text-amber-300/90 mt-0.5">Sem aceite do DPA</span>
+                                            <span className="block text-[11px] text-amber-300/90 mt-0.5">Termo de dados (LGPD) não aceito</span>
                                         )}
                                     </td>
                                     <td className="px-5 py-4 text-right">

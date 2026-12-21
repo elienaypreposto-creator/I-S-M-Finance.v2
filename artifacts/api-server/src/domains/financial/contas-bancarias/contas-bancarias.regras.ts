@@ -17,14 +17,32 @@ export type DadosConta = {
 const semZerosAEsquerda = (s: string) => s.replace(/^0+(?=\d)/, "");
 
 /**
+ * Número da conta no padrão FEBRABAN: até 12 dígitos + DV alfanumérico = 13 caracteres,
+ * gravado com hífen antes do DV ("5787591-5", "123456789012-X"). Aceita também os
+ * gravados antes da máscara (com ponto ou espaço): só dígitos e separadores, letra
+ * apenas no DV e no máximo 13 caracteres sem a pontuação. O front repete a regra em
+ * artifacts/ism-financeiro/src/lib/conta-bancaria.ts.
+ */
+export const CONTA_MAX_CARACTERES = 13;
+export const MENSAGEM_CONTA_INVALIDA =
+    "Conta inválida: até 12 dígitos e o dígito verificador (ex.: 12345-6 ou 12345-X).";
+
+export function contaBancariaValida(valor: string): boolean {
+    const s = valor.trim().toUpperCase();
+    if (!/^[\d.\s-]*[\dA-Z]$/.test(s) || !/\d/.test(s)) return false;
+    return s.replace(/[^\dA-Z]/g, "").length <= CONTA_MAX_CARACTERES;
+}
+
+/**
  * Chave de comparação banco + agência + conta. Ignora caixa, espaços, pontuação,
  * zeros à esquerda e o dígito da agência (1234 e 1234-5 são a mesma agência).
+ * O DV da conta entra na chave, inclusive letra (12345-X ≠ 1234-5).
  * Sem banco, agência ou conta (ex.: Conta Movimento) não há chave.
  */
 export function chaveContaBancaria(c: DadosConta): string | null {
     const banco = (c.banco ?? "").trim().toLocaleLowerCase("pt-BR");
     const agencia = semZerosAEsquerda((c.agencia ?? "").split("-")[0]!.replace(/\D/g, ""));
-    const conta = semZerosAEsquerda((c.conta ?? "").replace(/\D/g, ""));
+    const conta = semZerosAEsquerda((c.conta ?? "").toUpperCase().replace(/[^\dA-Z]/g, ""));
     if (!banco || !agencia || !conta) return null;
     return `${banco}|${agencia}|${conta}`;
 }

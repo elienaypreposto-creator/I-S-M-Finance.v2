@@ -26,11 +26,13 @@ import {DatePicker} from "@/components/ui/date-picker";
 import {formatCurrency, cn} from "@/lib/utils";
 import {
     AGENCIA_MAX_LENGTH,
+    CONTA_MAX_LENGTH,
     encontrarContaDuplicada,
     idsContasDuplicadas,
     formatarSaldoComSinal,
     inverterSinalSaldo,
     mascararAgenciaConta,
+    mascararNumeroConta,
     mensagemContaDuplicada,
     saldoApiParaBr,
     saldoBrParaApi,
@@ -102,12 +104,6 @@ function toCents(v: string | number): number {
     if (typeof v === "number") return Math.round(v * 100);
     const str = String(v).replace(",", ".");
     return Math.round(Number(str) * 100);
-}
-
-function maskConta(value: string): string {
-    const digits = value.replace(/\D/g, "").slice(0, 8);
-    if (digits.length <= 1) return digits;
-    return `${digits.slice(0, -1)}-${digits.slice(-1)}`;
 }
 
 const ROTULO_STATUS: Record<string, string> = {ativo: "Ativa", bloqueado: "Bloqueada"};
@@ -1039,6 +1035,7 @@ function NovaContaModal({onClose, initialData}: ModalProps) {
                                     label="Conta (com dígito)"
                                     required
                                     error={errors.conta?.message}
+                                    hint="Até 12 dígitos e o dígito verificador, que pode ser letra (ex.: X)."
                                 >
                                     <Controller
                                         name="conta"
@@ -1047,17 +1044,18 @@ function NovaContaModal({onClose, initialData}: ModalProps) {
                                             <input
                                                 id="conta-conta"
                                                 type="text"
-                                                inputMode="numeric"
+                                                inputMode="text"
+                                                autoCapitalize="characters"
                                                 autoComplete="off"
                                                 aria-invalid={!!errors.conta}
                                                 value={field.value ?? ""}
                                                 onChange={(e) => {
-                                                    field.onChange(maskConta(e.target.value));
+                                                    field.onChange(mascararNumeroConta(e.target.value));
                                                     if (errors.conta?.type === "duplicada") clearErrors("conta");
                                                 }}
                                                 className={monoInputClass}
                                                 placeholder="00000-0"
-                                                maxLength={9}
+                                                maxLength={CONTA_MAX_LENGTH}
                                             />
                                         )}
                                     />

@@ -100,4 +100,13 @@ describe("contaBancariaFormSchema", () => {
         assert.equal(contaBancariaFormSchema.safeParse(conta({agencia: "1234-5"})).success, true);
         assert.match(erroDe(contaBancariaFormSchema.safeParse(conta({agencia: "12345"})), "agencia") ?? "", /Agência inválida/);
     });
+
+    it("conta com até 12 dígitos + DV alfanumérico; recusa 14+", () => {
+        for (const c of ["5787591-5", "123456789012-X", "123456789012-7"]) {
+            assert.equal(contaBancariaFormSchema.safeParse(conta({conta: c})).success, true, c);
+        }
+        assert.match(erroDe(contaBancariaFormSchema.safeParse(conta({conta: "1234567890123-4"})), "conta") ?? "", /Conta inválida/);
+        assert.match(erroDe(contaBancariaFormSchema.safeParse(conta({conta: "12X45-6"})), "conta") ?? "", /Conta inválida/);
+        assert.match(erroDe(contaBancariaFormSchema.safeParse(conta({conta: ""})), "conta") ?? "", /Informe a conta/);
+    });
 });

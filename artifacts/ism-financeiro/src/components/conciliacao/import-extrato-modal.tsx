@@ -13,6 +13,7 @@ import {useConfirm} from "@/hooks/use-confirm";
 import {DISCARD_PROMPT} from "@/hooks/use-escape-close";
 import {Modal, ModalBody, ModalFooter, ModalForm, ModalHeader, ModalSpinner, modalBtnPrimaryCls, modalBtnSecondaryCls, modalGrid2Cls} from "@/components/ui/modal-responsivo";
 import {SelectCampo} from "@/components/ui/select-campo";
+import {useDinheiro} from "@/components/conta/saldos-visiveis";
 
 type ContaBancariaOption = {
     id: number;
@@ -29,6 +30,8 @@ type PreAnaliseResponse = {
     novas: number;
     periodo_inicio: string;
     periodo_fim: string;
+    saldo_final_banco?: string | null;
+    saldo_banco_data?: string | null;
 };
 
 type ImportarExtratoResponse = {
@@ -58,6 +61,7 @@ type ImportExtratoForm = z.infer<typeof importExtratoSchema>;
 
 export function ImportExtratoModal({open, onClose, onImported}: ImportExtratoModalProps) {
     const {toast} = useToast();
+    const dinheiro = useDinheiro();
     const queryClient = useQueryClient();
     const [preAnalise, setPreAnalise] = useState<PreAnaliseResponse | null>(null);
     const [pendingForm, setPendingForm] = useState<ImportExtratoForm | null>(null);
@@ -249,19 +253,38 @@ export function ImportExtratoModal({open, onClose, onImported}: ImportExtratoMod
             ) : (
                 <>
                     <ModalBody className="space-y-4">
+                        {preAnalise.total_linhas === 0 ? (
                         <p className="text-sm text-white/90 leading-relaxed">
-                            Este arquivo tem <strong>{preAnalise.total_linhas}</strong> linhas;{" "}
-                            <strong>{preAnalise.ja_existentes}</strong> já existem nesta conta
+                            Este extrato não tem movimentações no período. Não há linhas para importar.
+                            {preAnalise.saldo_final_banco != null && (
+                                <>
+                                    {" "}Saldo informado pelo banco:{" "}
+                                    <strong>{dinheiro(Number(preAnalise.saldo_final_banco))}</strong>
+                                    {preAnalise.saldo_banco_data ? ` em ${formatDate(preAnalise.saldo_banco_data)}` : ""}.
+                                </>
+                            )}
+                        </p>
+                        ) : (
+                        <p className="text-sm text-white/90 leading-relaxed">
+                            Este arquivo tem <strong>{preAnalise.total_linhas}</strong>{" "}
+                            {preAnalise.total_linhas === 1 ? "linha" : "linhas"};{" "}
+                            <strong>{preAnalise.ja_existentes}</strong>{" "}
+                            {preAnalise.ja_existentes === 1 ? "já existe" : "já existem"} nesta conta
                             {preAnalise.ja_conciliadas > 0 ? ` (${preAnalise.ja_conciliadas} já tratadas)` : ""}.
                             {preAnalise.novas > 0 ? (
                                 <>
                                     {" "}
-                                    Importar apenas as <strong>{preAnalise.novas}</strong> novas?
+                                    {preAnalise.novas === 1 ? (
+                                        <>Importar apenas a <strong>1</strong> nova?</>
+                                    ) : (
+                                        <>Importar apenas as <strong>{preAnalise.novas}</strong> novas?</>
+                                    )}
                                 </>
                             ) : (
                                 <> Não há linhas novas para importar.</>
                             )}
                         </p>
+                        )}
                         <p className="text-xs text-muted-foreground">
                             Período {formatDate(preAnalise.periodo_inicio)} a {formatDate(preAnalise.periodo_fim)}
                         </p>

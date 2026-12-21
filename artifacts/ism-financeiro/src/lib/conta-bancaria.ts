@@ -14,6 +14,36 @@ export function mascararAgenciaConta(valor: string): string {
 export const AGENCIA_MAX_LENGTH = 6;
 export const AGENCIA_REGEX = /^\d{1,4}(-\d)?$/;
 
+// ─── Número da conta (padrão FEBRABAN) ────────────────────────────────────────
+// Até 12 dígitos de número + 1 dígito verificador alfanumérico (ex.: X) = 13 caracteres.
+// Gravado com hífen antes do DV, como sempre foi: "5787591-5", "123456789012-X".
+// A API repete a regra em api-server/.../contas-bancarias/contas-bancarias.regras.ts.
+
+export const CONTA_MAX_CARACTERES = 13;
+/** 13 caracteres + o hífen do DV. */
+export const CONTA_MAX_LENGTH = CONTA_MAX_CARACTERES + 1;
+export const MENSAGEM_CONTA_INVALIDA =
+    "Conta inválida: até 12 dígitos e o dígito verificador (ex.: 12345-6 ou 12345-X).";
+
+/** Conta: até 12 dígitos, hífen e o DV (dígito ou letra, sempre maiúscula). Letra só vale no DV. */
+export function mascararNumeroConta(valor: string): string {
+    const s = valor.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, CONTA_MAX_CARACTERES);
+    if (s.length <= 1) return s.replace(/\D/g, "");
+    const corpo = s.slice(0, -1).replace(/\D/g, "");
+    const dv = s.slice(-1);
+    return corpo ? `${corpo}-${dv}` : dv.replace(/\D/g, "");
+}
+
+/**
+ * Aceita o formato da máscara e os gravados antes dela (com ponto ou espaço): só dígitos e
+ * separadores, letra apenas no DV e no máximo 13 caracteres sem contar a pontuação.
+ */
+export function contaBancariaValida(valor: string): boolean {
+    const s = valor.trim().toUpperCase();
+    if (!/^[\d.\s-]*[\dA-Z]$/.test(s) || !/\d/.test(s)) return false;
+    return s.replace(/[^\dA-Z]/g, "").length <= CONTA_MAX_CARACTERES;
+}
+
 // ─── Saldo inicial com sinal ──────────────────────────────────────────────────
 // Conta corrente pode abrir negativa (cheque especial). O sinal fica à frente do valor
 // formatado ("-1.234,56"); qualquer "-" digitado deixa o valor negativo.
@@ -63,12 +93,13 @@ const semZerosAEsquerda = (s: string) => s.replace(/^0+(?=\d)/, "");
 /**
  * Chave de comparação banco + agência + conta. Ignora caixa, espaços, pontuação,
  * zeros à esquerda e o dígito da agência (1234 e 1234-5 são a mesma agência).
+ * O DV da conta entra na chave, inclusive letra (12345-X ≠ 1234-5).
  * Sem banco, agência ou conta (ex.: Conta Movimento) não há chave.
  */
 export function chaveContaBancaria(c: DadosConta): string | null {
     const banco = (c.banco ?? "").trim().toLocaleLowerCase("pt-BR");
     const agencia = semZerosAEsquerda((c.agencia ?? "").split("-")[0]!.replace(/\D/g, ""));
-    const conta = semZerosAEsquerda((c.conta ?? "").replace(/\D/g, ""));
+    const conta = semZerosAEsquerda((c.conta ?? "").toUpperCase().replace(/[^\dA-Z]/g, ""));
     if (!banco || !agencia || !conta) return null;
     return `${banco}|${agencia}|${conta}`;
 }

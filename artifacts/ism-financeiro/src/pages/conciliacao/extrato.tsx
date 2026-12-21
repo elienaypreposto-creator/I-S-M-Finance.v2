@@ -930,6 +930,8 @@ export default function ConciliacaoExtratoDetalhe({
         descricaoLinha: string | null;
         jaVinculadoLocalCents: number;
         ignorarVinculosReais: boolean;
+        /** "Novo > Transferência" grava na hora: só em linha sem vínculo nem rascunho. */
+        bloqueioTransferencia: string | null;
     } | null>(null);
 
     const [
@@ -1822,6 +1824,13 @@ export default function ConciliacaoExtratoDetalhe({
                     }
                     ignorarVinculosReais={
                         vincularLinha.ignorarVinculosReais
+                    }
+                    contaId={
+                        extrato?.conta_id ??
+                        null
+                    }
+                    bloqueioTransferencia={
+                        vincularLinha.bloqueioTransferencia
                     }
                     onClose={() =>
                         setVincularLinha(
@@ -2717,6 +2726,12 @@ export default function ConciliacaoExtratoDetalhe({
                                                                             linha._jaVinculadoLocalCents,
                                                                             ignorarVinculosReais:
                                                                             linha._ignorarVinculosReais,
+                                                                            bloqueioTransferencia:
+                                                                                linha._draftAtivo
+                                                                                    ? "Salve ou descarte as alterações desta linha antes"
+                                                                                    : linha.vinculacoes.length > 0
+                                                                                        ? "Só em linha sem vínculo"
+                                                                                        : null,
                                                                         },
                                                                     )
                                                                 }
