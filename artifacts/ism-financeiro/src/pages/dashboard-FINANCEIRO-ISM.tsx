@@ -4,6 +4,7 @@ import {PageHeader} from "@/components/shared/page-header";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {useQuery} from "@tanstack/react-query";
 import {toast} from "@/hooks/use-toast";
+import {useAuth} from "@/hooks/use-auth";
 import type {WorkSheet} from "xlsx";
 import {
     ArrowDownRight,
@@ -714,6 +715,7 @@ function ContasPanel({
 }
 
 export default function Dashboard() {
+    const {empresaAtiva} = useAuth();
     const saldos = useSaldosVisiveis();
     const dinheiro = (valor: number) => saldos.texto(formatCurrency(valor));
     // Com saldos ocultos os gráficos saem da tela (GraficoOculto): mesmo com o eixo
@@ -788,7 +790,9 @@ export default function Dashboard() {
         <div className="space-y-5 pb-12">
             <PageHeader
                 title="Painel de Controle"
-                description="Visão geral financeira e indicadores da ISM Tecnologia"
+                description={empresaAtiva?.nome
+                    ? `Visão geral financeira e indicadores da ${empresaAtiva.nome}`
+                    : "Visão geral financeira e indicadores"}
                 actions={
                     <div className="flex items-center gap-3">
                         <BotaoSaldos/>
