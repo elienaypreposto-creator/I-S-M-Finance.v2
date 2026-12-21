@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {cnpjValido, cpfValido, erroDocumento} from "@/lib/documento";
 import {hojeIsoLocal} from "@/lib/datas";
-import {AGENCIA_REGEX, SALDO_REGEX} from "@/lib/conta-bancaria";
+import {AGENCIA_REGEX, MENSAGEM_CONTA_INVALIDA, SALDO_REGEX, contaBancariaValida} from "@/lib/conta-bancaria";
 
 export const departamentoFormSchema = z.object({
     nome: z.string().trim().min(2, "Nome deve ter ao menos 2 caracteres."),
@@ -63,6 +63,8 @@ export const contaBancariaFormSchema = z
                 });
             if (!data.conta?.trim())
                 ctx.addIssue({code: "custom", message: "Informe a conta.", path: ["conta"]});
+            else if (!contaBancariaValida(data.conta))
+                ctx.addIssue({code: "custom", message: MENSAGEM_CONTA_INVALIDA, path: ["conta"]});
         }
     });
 

@@ -31,6 +31,7 @@ export interface OFXTransaction {
 }
 
 export interface OFXParseResult {
+    /** Primeira/última data das transações; sem transações, o período do arquivo (DTSTART/DTEND). */
     periodo_inicio: string;
     periodo_fim: string;
     /** Metadado informativo do arquivo (DTSTART/DTEND), se presente. */
@@ -134,10 +135,30 @@ export function parseOFX(buffer: Buffer): OFXParseResult {
         });
     }
 
+    const periodo_arquivo_inicio = dtStart ? parseDate(dtStart) : null;
+    const periodo_arquivo_fim = dtEnd ? parseDate(dtEnd) : null;
+
     if (transacoes.length === 0) {
-        throw new Error(
-            "Nenhuma transação <STMTTRN> encontrada. Verifique se o arquivo é um extrato OFX válido.",
-        );
+        // Extrato de período sem movimento: o banco manda a lista de transações vazia.
+        // Só vale com a lista presente e o período do arquivo; sem isso o arquivo está
+        // quebrado ou não é extrato, e continua recusado.
+        if (!/<BANKTRANLIST>/i.test(content) || !periodo_arquivo_inicio || !periodo_arquivo_fim) {
+            throw new Error(
+                "Nenhuma transação <STMTTRN> encontrada. Verifique se o arquivo é um extrato OFX válido.",
+            );
+        }
+        if (periodo_arquivo_inicio > periodo_arquivo_fim) {
+            throw new Error(`Período OFX inválido: ${periodo_arquivo_inicio} a ${periodo_arquivo_fim}.`);
+        }
+        return {
+            periodo_inicio: periodo_arquivo_inicio,
+            periodo_fim: periodo_arquivo_fim,
+            periodo_arquivo_inicio,
+            periodo_arquivo_fim,
+            saldo_final_banco,
+            saldo_banco_data,
+            transacoes,
+        };
     }
 
     const datas = transacoes.map((t) => t.data).sort();
@@ -147,8 +168,8 @@ export function parseOFX(buffer: Buffer): OFXParseResult {
     return {
         periodo_inicio,
         periodo_fim,
-        periodo_arquivo_inicio: dtStart ? parseDate(dtStart) : null,
-        periodo_arquivo_fim: dtEnd ? parseDate(dtEnd) : null,
+        periodo_arquivo_inicio,
+        periodo_arquivo_fim,
         saldo_final_banco,
         saldo_banco_data,
         transacoes,

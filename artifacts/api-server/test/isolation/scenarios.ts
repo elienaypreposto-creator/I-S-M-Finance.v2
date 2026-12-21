@@ -75,6 +75,8 @@ const BODIES: Record<string, (alvo: EmpresaFx) => unknown> = {
     "POST /usuarios/:id/identidades-externas": () => ({sujeito_externo: "999999", emissor: "isolamento"}),
     "PATCH /kanban/cards/:id": () => ({titulo: "HACK"}),
     "POST /kanban/cards": (b) => ({titulo: "HACK", empresa_id: b.id}),
+    // Linha e conta de B: passa a validação e precisa parar no filtro de empresa.
+    "POST /conciliacoes/linhas/:linha_id/criar-transferencia": (b) => ({outra_conta_id: b.ids.conta, empresa_id: b.id}),
 };
 
 export type Requisicao = {

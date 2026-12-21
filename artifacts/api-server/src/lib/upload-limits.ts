@@ -55,11 +55,22 @@ export const uploadExtratoOfx = multer({
 });
 
 /**
+ * Tira os bytes nulos do fim do arquivo. O extrato do Banpará vem completado
+ * com nulos depois do `</OFX>`; byte nulo no meio continua sendo recusado.
+ */
+export function semNulosNoFim(buf: Buffer): Buffer {
+    let fim = buf.length;
+    while (fim > 0 && buf[fim - 1] === 0) fim--;
+    return fim === buf.length ? buf : buf.subarray(0, fim);
+}
+
+/**
  * Conteúdo tem cara de OFX: cabeçalho SGML (`OFXHEADER:`), XML (`<?OFX`) ou
- * a tag `<OFX>` no início, e nada de byte nulo (binário renomeado).
+ * a tag `<OFX>` no início, e nada de byte nulo (binário renomeado). Nulos de
+ * enchimento no fim do arquivo são ignorados.
  */
 export function pareceOfx(buf: Buffer): boolean {
-    const inicio = buf.subarray(0, 4096);
+    const inicio = semNulosNoFim(buf).subarray(0, 4096);
     if (inicio.includes(0)) return false;
     const texto = inicio.toString("latin1").replace(/^﻿|^\xEF\xBB\xBF/, "");
     return /OFXHEADER\s*:|<\?OFX|<OFX>/i.test(texto);

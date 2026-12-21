@@ -8,6 +8,7 @@ import {diaAnterior} from "../../../utils/extrato-conta";
 import {tenantScope, tenantWhere, withEmpresaId} from "../../../lib/tenant-scope";
 import {TIPOS_CONTA_BANCARIA, type CreateContaBancariaBody, type UpdateContaBancariaBody} from "./schemas";
 import {validarCadastroConta} from "./contas-bancarias.validacoes";
+import {MENSAGEM_CONTA_INVALIDA, contaBancariaValida} from "./contas-bancarias.regras";
 
 /**
  * Saldo da conta no FECHAMENTO de `dataRef` (sem data: saldo atual).
@@ -149,6 +150,16 @@ export const contasBancariasService = {
                 .where(tenantWhere(contasBancariasTable, empresaId, eq(contasBancariasTable.id, id)));
             if (atual && atual.tipo !== payload.tipo) {
                 throw new AppError(400, "VALIDATION_ERROR", `Tipo de conta inválido. Use: ${TIPOS_CONTA_BANCARIA.join(", ")}.`);
+            }
+        }
+
+        if (payload.conta && !contaBancariaValida(payload.conta)) {
+            const [atual] = await db
+                .select({conta: contasBancariasTable.conta})
+                .from(contasBancariasTable)
+                .where(tenantWhere(contasBancariasTable, empresaId, eq(contasBancariasTable.id, id)));
+            if (!atual || (atual.conta ?? "").trim().toUpperCase() !== payload.conta) {
+                throw new AppError(400, "VALIDATION_ERROR", MENSAGEM_CONTA_INVALIDA);
             }
         }
 

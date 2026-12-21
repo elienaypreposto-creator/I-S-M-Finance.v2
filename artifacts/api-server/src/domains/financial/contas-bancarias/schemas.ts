@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MENSAGEM_CONTA_INVALIDA, contaBancariaValida } from "./contas-bancarias.regras";
 
 const saldoMonetarioSchema = z.union([z.string(), z.number()]).transform((v) => String(v));
 
@@ -27,7 +28,14 @@ export const createContaBancariaBodySchema = z.object({
     .nullable()
     .optional(),
   digito_agencia: z.string().nullable().optional(),
-  conta: z.string().nullable().optional(),
+  /** Até 12 dígitos + DV alfanumérico (FEBRABAN), com hífen: 5787591-5, 123456789012-X. Grava o DV em maiúscula. */
+  conta: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((v) => v === "" || contaBancariaValida(v), MENSAGEM_CONTA_INVALIDA)
+    .nullable()
+    .optional(),
   digito_conta: z.string().nullable().optional(),
   nome: z.string().trim().min(1),
   titular: z.string().nullable().optional(),
@@ -47,7 +55,11 @@ export const createContaBancariaBodySchema = z.object({
  */
 export const updateContaBancariaBodySchema = createContaBancariaBodySchema
   .partial()
-  .extend({ tipo: z.string().trim().min(1).optional() });
+  .extend({
+    tipo: z.string().trim().min(1).optional(),
+    /** Igual ao `tipo`: conta antiga fora da regra é reenviada pelo formulário; o serviço só recusa se mudou. */
+    conta: z.string().trim().toUpperCase().nullable().optional(),
+  });
 
 export type CreateContaBancariaBody = z.infer<typeof createContaBancariaBodySchema>;
 export type UpdateContaBancariaBody = z.infer<typeof updateContaBancariaBodySchema>;
