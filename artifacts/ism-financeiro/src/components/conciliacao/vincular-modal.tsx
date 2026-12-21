@@ -19,7 +19,15 @@ import {useConfirm} from "@/hooks/use-confirm";
 import {DISCARD_PROMPT} from "@/hooks/use-escape-close";
 import {Modal, ModalFooter, ModalHeader, ModalSpinner, modalBtnPrimaryCls, modalBtnSecondaryCls} from "@/components/ui/modal-responsivo";
 import {SelectCampo} from "@/components/ui/select-campo";
-import {Loader2, Link2, AlertCircle, CheckCircle2, Pencil, Search, X} from "lucide-react";
+import {Loader2, Link2, AlertCircle, CheckCircle2, Pencil, Search, X, ChevronDown, FileText, ArrowLeftRight, type LucideIcon} from "lucide-react";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {useAcaoAposFecharMenu} from "@/components/ui/menu-abre-dialogo";
+import {NovaTransferenciaModal} from "@/components/conciliacao/nova-transferencia-modal";
 import {DatePicker} from "@/components/ui/date-picker";
 import {useAuth} from "@/hooks/use-auth";
 import {PERM} from "@/lib/permissoes";
@@ -126,7 +134,40 @@ type VincularModalProps = {
     tipoMovimento: string;
     dataMovimento: string | null;
     descricaoLinha: string | null;
+    /** Conta do extrato (origem num débito, destino num crédito na transferência). */
+    contaId?: number | null;
+    /** Por que o "Novo > Transferência" não está disponível nesta linha (null = disponível). */
+    bloqueioTransferencia?: string | null;
 };
+
+/**
+ * O que o "Novo" do Vincular cria a partir da linha do extrato. Cada opção
+ * abre o próprio formulário (novoAberto no VincularModal); um tipo novo (ex.:
+ * aporte ou antecipação de sócio) entra aqui e no formulário correspondente.
+ */
+export type TipoNovoVincular = "lancamento" | "transferencia";
+
+type OpcaoNovoVincular = {
+    tipo: TipoNovoVincular;
+    rotulo: string;
+    descricao: string;
+    icone: LucideIcon;
+};
+
+export const OPCOES_NOVO_VINCULAR: readonly OpcaoNovoVincular[] = [
+    {
+        tipo: "lancamento",
+        rotulo: "Lançamento",
+        descricao: "Conta a pagar ou a receber com os dados da linha",
+        icone: FileText,
+    },
+    {
+        tipo: "transferencia",
+        rotulo: "Transferência entre contas",
+        descricao: "Movimento entre duas contas da empresa",
+        icone: ArrowLeftRight,
+    },
+];
 
 export type VincularPayload = {
     lancamentos: Array<{ lancamento_id: number; desconto: string; juros_multa: string }>;
@@ -1001,6 +1042,8 @@ export function VincularModal({
                                   tipoMovimento,
                                   dataMovimento,
                                   descricaoLinha,
+                                  contaId = null,
+                                  bloqueioTransferencia = null,
                               }: VincularModalProps) {
     const queryClient = useQueryClient();
     const {toast} = useToast();
@@ -1015,8 +1058,12 @@ export function VincularModal({
     const [vencimentoTexto, setVencimentoTexto] = useState("");
     const [vencimentoAtivo, setVencimentoAtivo] = useState("");
 
-    // Formulário de novo lançamento, pré-preenchido pela linha do extrato.
-    const [novoLancamentoOpen, setNovoLancamentoOpen] = useState(false);
+    // Formulário do "Novo" escolhido no submenu, pré-preenchido pela linha do extrato.
+    const [novoAberto, setNovoAberto] = useState<TipoNovoVincular | null>(null);
+    // O formulário só abre depois que o menu saiu do DOM (ver menu-abre-dialogo).
+    const depoisDoMenu = useAcaoAposFecharMenu();
+    const bloqueioNovo = (tipo: TipoNovoVincular): string | null =>
+        tipo === "transferencia" ? bloqueioTransferencia : null;
     const requestCloseRef = useRef(onClose);
 
     // Reseta a janela/busca sempre que uma linha diferente é aberta.
@@ -1028,7 +1075,7 @@ export function VincularModal({
         setValorAtivo("");
         setVencimentoTexto("");
         setVencimentoAtivo("");
-        setNovoLancamentoOpen(false);
+        setNovoAberto(null);
     }, [linhaId]);
 
     const {data: lancamentos = [], isLoading, isFetching} = useQuery<LancamentoCompativel[]>({
@@ -1110,7 +1157,7 @@ export function VincularModal({
                 title: "Lançamento criado e vínculo adicionado",
                 description: "Ainda não foi salvo - clique em Salvar/Conciliar no extrato para confirmar.",
             });
-            setNovoLancamentoOpen(false);
+            setNovoAberto(null);
             onClose();
         },
         onError: (e: unknown) =>
@@ -1156,16 +1203,62 @@ export function VincularModal({
                     title="Vincular lançamentos"
                     description={`Linha #${linhaId} · Valor extrato ${dinheiro(Number(valorExtratoAbs))}`}
                 >
-                    <button
-                        type="button"
-                        title="Criar lançamento a partir desta linha"
-                        onClick={() => setNovoLancamentoOpen(true)}
-                        className="inline-flex items-center px-4 py-1.5 rounded-full bg-success hover:bg-success/90 text-white text-xs font-bold shadow-md shadow-success/20">
-                        Novo
-                    </button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                title="Criar a partir desta linha"
+                                className="inline-flex items-center gap-1 px-4 py-1.5 rounded-full bg-success hover:bg-success/90 text-white text-xs font-bold shadow-md shadow-success/20">
+                                Novo
+                                <ChevronDown aria-hidden="true" className="w-3.5 h-3.5"/>
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                            align="end"
+                            sideOffset={6}
+                            onCloseAutoFocus={depoisDoMenu.onCloseAutoFocus}
+                            className="z-[110] w-72 rounded-xl border-white/10 bg-[#1a1c23] p-1.5 text-white shadow-2xl"
+                        >
+                            {OPCOES_NOVO_VINCULAR.map((opcao) => {
+                                const bloqueio = bloqueioNovo(opcao.tipo);
+                                const Icone = opcao.icone;
+                                return (
+                                    <DropdownMenuItem
+                                        key={opcao.tipo}
+                                        disabled={bloqueio != null}
+                                        onSelect={() => depoisDoMenu.agendar(() => setNovoAberto(opcao.tipo))}
+                                        className="items-start gap-2.5 rounded-lg px-2.5 py-2 focus:bg-white/10 focus:text-white"
+                                    >
+                                        <Icone aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0 text-success"/>
+                                        <span className="min-w-0">
+                                            <span className="block text-sm font-semibold">{opcao.rotulo}</span>
+                                            <span className="block text-xs text-muted-foreground">{bloqueio ?? opcao.descricao}</span>
+                                        </span>
+                                    </DropdownMenuItem>
+                                );
+                            })}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </ModalHeader>
 
-                {novoLancamentoOpen && (
+                {novoAberto === "transferencia" && (
+                    <NovaTransferenciaModal
+                        extratoId={extratoId}
+                        linhaId={linhaId}
+                        contaId={contaId}
+                        valorExtratoAbs={valorExtratoAbs}
+                        tipoMovimento={tipoMovimento}
+                        dataMovimento={dataMovimento}
+                        descricaoLinha={descricaoLinha}
+                        onClose={() => setNovoAberto(null)}
+                        onCriada={() => {
+                            setNovoAberto(null);
+                            onClose();
+                        }}
+                    />
+                )}
+
+                {novoAberto === "lancamento" && (
                     <LancamentoModal
                         prefill={{
                             tipo: tipoMovimento === "credito" ? "CR" : "CP",
@@ -1173,13 +1266,13 @@ export function VincularModal({
                             valor: Math.abs(Number(valorExtratoAbs)),
                             descricao: descricaoLinha,
                         } satisfies LancamentoPrefill}
-                        onClose={() => setNovoLancamentoOpen(false)}
+                        onClose={() => setNovoAberto(null)}
                         onSaved={(created) => {
                             invalidateRelated(queryClient, "lancamentos");
                             if (created?.id) {
                                 vincularAutoMutation.mutate({lancamentoId: created.id, descricao: descricaoLinha});
                             } else {
-                                setNovoLancamentoOpen(false);
+                                setNovoAberto(null);
                             }
                         }}
                     />

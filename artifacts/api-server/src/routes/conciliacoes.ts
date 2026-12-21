@@ -55,6 +55,7 @@ import {
 import {parseCsvPermitido} from "../utils/filtro-csv";
 import {contasBancariasService} from "../domains/financial/contas-bancarias/contas-bancarias.service";
 import {regrasConciliacaoService} from "../domains/financial/regras-conciliacao/regras-conciliacao.service";
+import {buscarContaTransferencia, inserirParTransferencia} from "../domains/financial/transferencias/transferencias.service";
 import {promoverLancamentosAtrasados} from "../jobs/promover-atrasados";
 import {withPermission} from "../middlewares/withPermission";
 import {finalizarConciliacaoNegada, MSG_FINALIZAR_CONCILIACAO_NEGADA} from "./conciliacao-finalizar-permissao";
@@ -236,9 +237,25 @@ const criarLancamentoBodySchema = z.object({
 });
 type CriarLancamentoBody = z.infer<typeof criarLancamentoBodySchema>;
 
+/**
+ * "Novo > Transferência entre contas" do Vincular: o valor é sempre o da
+ * linha (a perna desta conta nasce vinculada 1:1); a conta do extrato é a
+ * origem num débito e o destino num crédito - só a outra conta é escolhida.
+ */
+const criarTransferenciaBodySchema = z.object({
+    outra_conta_id: z.coerce.number().int().positive("Escolha a outra conta da transferência."),
+    data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data deve estar no formato YYYY-MM-DD.").optional(),
+    descricao: z.string().trim().max(500).nullable().optional(),
+});
+type CriarTransferenciaBody = z.infer<typeof criarTransferenciaBodySchema>;
+
 type ImportarBody = z.infer<typeof importarBodySchema>;
 type VincularBody = z.infer<typeof vincularBodySchema>;
 type SaldoManualBody = z.infer<typeof saldoManualBodySchema>;
+
+function mensagemPernaTransferenciaOutraConta(lancamentoId: number): string {
+    return `O lançamento #${lancamentoId} é a perna de uma transferência entre contas de outra conta bancária: concilie-o no extrato daquela conta.`;
+}
 
 /** Decimal na borda HTTP: normaliza via centavos (DEF-06). */
 const toDecimal = (value: unknown) => fromCents(toCents(value));
@@ -606,6 +623,35 @@ async function lancamentosCriadosPelaConciliacao(executor: DbLike, empresaId: nu
 }
 
 /**
+ * Transferências entre contas criadas pelo "Novo" do Vincular deste extrato
+ * (histórico "criar_transferencia"): grupo de cada par.
+ */
+async function transferenciasCriadasPelaConciliacao(executor: DbLike, empresaId: number, conciliacaoId: number): Promise<string[]> {
+    const rows = await executor
+        .select({detalhes: historicoConciliacaoTable.detalhes})
+        .from(historicoConciliacaoTable)
+        .where(tenantWhere(
+            historicoConciliacaoTable,
+            empresaId,
+            eq(historicoConciliacaoTable.conciliacao_id, conciliacaoId),
+            eq(historicoConciliacaoTable.acao, "criar_transferencia"),
+        ));
+    const grupos = new Set<string>();
+    for (const r of rows) {
+        if (!r.detalhes) continue;
+        try {
+            const d = JSON.parse(r.detalhes) as {transferencia_grupo_id?: unknown};
+            if (typeof d.transferencia_grupo_id === "string" && d.transferencia_grupo_id) {
+                grupos.add(d.transferencia_grupo_id);
+            }
+        } catch {
+            // sem grupo legível: nada a remover
+        }
+    }
+    return [...grupos];
+}
+
+/**
  * Exclui extrato + conciliação ainda não finalizada (lista principal - lixeira).
  *
  * Desfaz o que o extrato gravou nos títulos, como o "desfazer vínculo" de cada
@@ -613,7 +659,9 @@ async function lancamentosCriadosPelaConciliacao(executor: DbLike, empresaId: nu
  * atrasado quando não sobra quitação e apaga os residuais gerados. Os
  * lançamentos que o extrato criou (regra / [+]) são excluídos junto, desde que
  * não tenham vínculo em outro extrato nem quitação de outra origem - nesse caso
- * ficam, só sem a parte deste extrato. Finalizado não exclui: reabrir antes.
+ * ficam, só sem a parte deste extrato. Transferência criada pelo "Novo" do
+ * Vincular sai com o par inteiro; se a outra perna já foi conciliada em outro
+ * extrato, a exclusão é recusada. Finalizado não exclui: reabrir antes.
  */
 router.delete(
     "/conciliacoes/:extrato_id",
@@ -674,6 +722,55 @@ router.delete(
                             ))
                         : [];
                     const lancamentoIds = [...new Set(vinculos.map((v) => v.lancamento_id))];
+
+                    // 0) Transferências criadas pelo "Novo" deste extrato: o par sai
+                    // junto, mas só se nenhuma perna estiver vinculada em outro extrato
+                    // (a outra conta já conciliou a outra perna) - aí bloqueia.
+                    const gruposTransferencia = await transferenciasCriadasPelaConciliacao(tx, empresaId, conciliacao.id);
+                    const pernasTransferencia = gruposTransferencia.length > 0
+                        ? await tx
+                            .select({id: lancamentosTable.id})
+                            .from(lancamentosTable)
+                            .where(tenantWhere(
+                                lancamentosTable,
+                                empresaId,
+                                inArray(lancamentosTable.transferencia_grupo_id, gruposTransferencia),
+                            ))
+                        : [];
+                    const pernaIds = pernasTransferencia.map((p) => p.id);
+                    if (pernaIds.length > 0) {
+                        const [conciliadaFora] = await tx
+                            .select({
+                                lancamento_id: itensConciliacaoLancamentosTable.lancamento_id,
+                                extrato_id: conciliacoesTable.extrato_id,
+                            })
+                            .from(itensConciliacaoLancamentosTable)
+                            .innerJoin(
+                                itensConciliacaoTable,
+                                and(
+                                    eq(itensConciliacaoLancamentosTable.item_conciliacao_id, itensConciliacaoTable.id),
+                                    tenantScope(itensConciliacaoTable, empresaId),
+                                ),
+                            )
+                            .innerJoin(
+                                conciliacoesTable,
+                                and(eq(itensConciliacaoTable.conciliacao_id, conciliacoesTable.id), tenantScope(conciliacoesTable, empresaId)),
+                            )
+                            .where(tenantWhere(
+                                itensConciliacaoLancamentosTable,
+                                empresaId,
+                                inArray(itensConciliacaoLancamentosTable.lancamento_id, pernaIds),
+                                ne(itensConciliacaoTable.conciliacao_id, conciliacao.id),
+                            ))
+                            .limit(1);
+                        if (conciliadaFora) {
+                            throw errorComStatus(
+                                409,
+                                "CONFLICT",
+                                `Não é possível excluir: a transferência entre contas criada por este extrato já foi conciliada no extrato #${conciliadaFora.extrato_id} (lançamento #${conciliadaFora.lancamento_id}). Desfaça aquele vínculo antes de excluir este extrato.`,
+                            );
+                        }
+                    }
 
                     // Residuais gerados pelos vínculos (mesma regra do desfazer).
                     const residuos = lancamentoIds.length > 0
@@ -752,6 +849,11 @@ router.delete(
                             await tx.delete(lancamentosTable).where(tenantWhere(lancamentosTable, empresaId, inArray(lancamentosTable.id, excluir)));
                             titulosExcluidos = excluir.length;
                         }
+                    }
+                    if (pernaIds.length > 0) {
+                        await tx.delete(lancamentosTable).where(tenantWhere(lancamentosTable, empresaId, inArray(lancamentosTable.id, pernaIds)));
+                        excluir.push(...pernaIds);
+                        titulosExcluidos += pernaIds.length;
                     }
                     titulosReabertos = lancamentoIds.filter((id) => !excluir.includes(id)).length;
 
@@ -1656,6 +1758,13 @@ router.get("/conciliacoes/buscar-lancamentos", withPermission(PERM.CONCILIACAO_A
             // "cancelado" ficam de fora.
             notInArray(lancamentosTable.status, ["pago", "recebido", "cancelado"]),
         ];
+        // Perna de transferência entre contas só aparece no extrato da conta dela
+        // (o vincular recusa as demais).
+        const pernaDaConta = or(
+            isNull(lancamentosTable.transferencia_grupo_id),
+            eq(lancamentosTable.conta_id, linha.conta_id),
+        );
+        if (pernaDaConta) condicoes.push(pernaDaConta);
 
         const [itemCtxPrevio] = await db
             .select({conciliacao_id: itensConciliacaoTable.conciliacao_id})
@@ -2394,6 +2503,20 @@ async function calcularVinculo(
         return {ok: false as const, status: 409, code: "CONFLICT", message: mensagemQuitadoEmOutraConta(emOutraConta)};
     }
 
+    // Perna de transferência é da conta dela: vincular aqui trocaria a conta
+    // (o vínculo grava conta_id) e desmancharia o par origem/destino.
+    const pernaDeOutraConta = lancamentos.find(
+        (l) => l.transferencia_grupo_id != null && l.conta_id != null && l.conta_id !== conciliacao.conta_id,
+    );
+    if (pernaDeOutraConta) {
+        return {
+            ok: false as const,
+            status: 409,
+            code: "CONFLICT",
+            message: mensagemPernaTransferenciaOutraConta(pernaDeOutraConta.id),
+        };
+    }
+
     // Título já coberto por inteiro por vínculos de outras linhas/extratos (ex.:
     // criado por regra num extrato antigo que nunca quitou o título): vincular
     // de novo pagaria duas vezes.
@@ -2987,6 +3110,168 @@ router.post(
             return successResponse(res, {linha_id: linhaId, status: "vinculado", lancamento: resultado}, null, 201);
         } catch (e) {
             return errorResponse(res, 500, "INTERNAL_ERROR", "Erro ao criar lançamento a partir da linha.", e);
+        }
+    },
+);
+
+/**
+ * "Novo > Transferência entre contas" do Vincular: cria o par de lançamentos
+ * da transferência (domínio de transferências, pernas em aberto) e vincula a
+ * perna desta conta à linha, tudo numa transação. A perna desta conta fica
+ * quitada pelo vínculo, como qualquer título (persistirVinculo); a outra fica
+ * em aberto até ser vinculada no extrato da outra conta. Débito: esta conta é
+ * a origem; crédito: é o destino. O histórico grava "criar_transferencia" com
+ * o grupo, para a exclusão do extrato remover o par junto.
+ */
+router.post(
+    "/conciliacoes/linhas/:linha_id/criar-transferencia",
+    withPermission(PERM.CONCILIACAO_VINCULAR),
+    validateBody(criarTransferenciaBodySchema),
+    async (req, res) => {
+        try {
+            const {empresaId} = requireTenant(req);
+            const linhaId = Number(req.params.linha_id);
+            if (!Number.isInteger(linhaId) || linhaId <= 0) {
+                return errorResponse(res, 400, "VALIDATION_ERROR", "linha_id inválido.");
+            }
+            const body = req.body as CriarTransferenciaBody;
+            const usuarioId = req.user?.id;
+
+            const resultado = await db.transaction(async (tx) => {
+                // Trava a linha: dois cliques no Salvar não criam dois pares.
+                const [item] = await tx
+                    .select()
+                    .from(itensConciliacaoTable)
+                    .where(tenantWhere(itensConciliacaoTable, empresaId, eq(itensConciliacaoTable.extrato_linha_id, linhaId)))
+                    .limit(1)
+                    .for("update");
+                if (!item) {
+                    throw errorComStatus(404, "NOT_FOUND", "Linha de extrato não encontrada para conciliação.");
+                }
+                if (item.status !== "pendente") {
+                    throw errorComStatus(400, "VALIDATION_ERROR", "Esta linha já foi tratada (vinculada ou ignorada).");
+                }
+
+                const [linhaExtrato] = await tx
+                    .select()
+                    .from(extratoLinhasTable)
+                    .where(tenantWhere(extratoLinhasTable, empresaId, eq(extratoLinhasTable.id, linhaId)))
+                    .limit(1);
+                if (!linhaExtrato) {
+                    throw errorComStatus(404, "NOT_FOUND", "Linha de extrato não encontrada.");
+                }
+
+                const aberta = await exigirConciliacaoAberta(tx, empresaId, item.conciliacao_id);
+                if (aberta) throw errorComStatus(aberta.status, aberta.code, aberta.message);
+
+                const [conciliacao] = await tx
+                    .select({conta_id: conciliacoesTable.conta_id})
+                    .from(conciliacoesTable)
+                    .where(tenantWhere(conciliacoesTable, empresaId, eq(conciliacoesTable.id, item.conciliacao_id)))
+                    .limit(1);
+                const contaExtratoId = conciliacao!.conta_id;
+
+                if (body.outra_conta_id === contaExtratoId) {
+                    throw errorComStatus(
+                        400,
+                        "VALIDATION_ERROR",
+                        "A outra conta da transferência precisa ser diferente da conta deste extrato.",
+                    );
+                }
+                const [contaExtrato, outraConta] = await Promise.all([
+                    buscarContaTransferencia(tx, empresaId, contaExtratoId, {exigirAtiva: false}),
+                    buscarContaTransferencia(tx, empresaId, body.outra_conta_id),
+                ]);
+                if (!contaExtrato) {
+                    throw errorComStatus(404, "NOT_FOUND", "Conta do extrato não encontrada.");
+                }
+                if (!outraConta) {
+                    throw errorComStatus(
+                        404,
+                        "NOT_FOUND",
+                        "Conta não encontrada ou inativa: escolha uma conta ativa desta empresa.",
+                    );
+                }
+
+                const valorCents = toCents(item.valor_extrato);
+                if (valorCents <= 0) {
+                    throw errorComStatus(400, "VALIDATION_ERROR", "A linha do extrato não tem valor para transferir.");
+                }
+                const ehDebito = item.tipo_extrato === "debito";
+                const data = body.data ?? toDateIso(linhaExtrato.data_movimento) ?? toDateIso(item.data) ?? hojeIsoLocal();
+                const descricao = body.descricao?.trim() || linhaExtrato.descricao || "Transferência entre contas";
+
+                const par = await inserirParTransferencia(tx, empresaId, {
+                    conta_origem_id: ehDebito ? contaExtratoId : outraConta.id,
+                    conta_destino_id: ehDebito ? outraConta.id : contaExtratoId,
+                    valorCents,
+                    data,
+                    descricao,
+                    criadoPor: usuarioId,
+                });
+                const pernaDestaContaId = ehDebito ? par.lancamento_saida_id : par.lancamento_entrada_id;
+                const pernaOutraContaId = ehDebito ? par.lancamento_entrada_id : par.lancamento_saida_id;
+
+                // Mesmo caminho de qualquer vínculo salvo: quita a perna desta conta.
+                const lancamentosPayload = [{lancamento_id: pernaDestaContaId}];
+                const calc = await calcularVinculo(tx, empresaId, {
+                    linhaId,
+                    lancamentosPayload,
+                    gerarParcial: false,
+                    residuoLancamentoId: null,
+                });
+                if (!calc.ok) throw errorComStatus(calc.status, calc.code, calc.message);
+                if (calc.decision.residual || calc.valorSaldoFinalCents !== 0) {
+                    throw errorComStatus(409, "CONFLICT", "A transferência não fecha o valor da linha do extrato.");
+                }
+                const vinculo = await persistirVinculo(tx, empresaId, calc, {
+                    linhaId,
+                    lancamentosPayload,
+                    gerarParcial: false,
+                    residuoLancamentoId: null,
+                    usuarioId,
+                });
+
+                await tx.insert(historicoConciliacaoTable).values(withEmpresaId({
+                    conciliacao_id: item.conciliacao_id,
+                    item_conciliacao_id: item.id,
+                    usuario_id: usuarioId,
+                    acao: "criar_transferencia",
+                    detalhes: JSON.stringify({
+                        linha_id: linhaId,
+                        acao: "criar_transferencia",
+                        origem: "vincular_novo",
+                        transferencia_grupo_id: par.transferencia_grupo_id,
+                        lancamento_id: pernaDestaContaId,
+                        lancamento_outra_conta_id: pernaOutraContaId,
+                        outra_conta_id: outraConta.id,
+                    }),
+                }, empresaId));
+
+                return {
+                    ...vinculo,
+                    transferencia: {
+                        transferencia_grupo_id: par.transferencia_grupo_id,
+                        lancamento_saida_id: par.lancamento_saida_id,
+                        lancamento_entrada_id: par.lancamento_entrada_id,
+                        conta_origem_id: ehDebito ? contaExtratoId : outraConta.id,
+                        conta_destino_id: ehDebito ? outraConta.id : contaExtratoId,
+                        lancamento_vinculado_id: pernaDestaContaId,
+                        lancamento_outra_conta_id: pernaOutraContaId,
+                        outra_conta_nome: outraConta.nome,
+                        valor: fromCents(valorCents),
+                        data,
+                        descricao,
+                    },
+                };
+            });
+
+            return successResponse(res, resultado, null, 201);
+        } catch (e) {
+            if (e instanceof ErroComStatus) {
+                return errorResponse(res, e.status, e.code, e.message);
+            }
+            return errorResponse(res, 500, "INTERNAL_ERROR", "Erro ao criar a transferência a partir da linha.", e);
         }
     },
 );
