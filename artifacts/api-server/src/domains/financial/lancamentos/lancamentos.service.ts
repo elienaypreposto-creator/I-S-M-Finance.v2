@@ -1,5 +1,5 @@
 import {randomUUID} from "node:crypto";
-import {and, count, desc, eq, sql, type SQL} from "drizzle-orm";
+import {and, count, eq, sql, type SQL} from "drizzle-orm";
 import {db} from "@workspace/db";
 import {
     contasBancariasTable,
@@ -22,6 +22,7 @@ import {
     type UpdateLancamentoBody,
 } from "./schemas";
 import {montarWhereLancamentos} from "./lancamentos.filtros";
+import {ordemPadraoLancamentos} from "./lancamentos.ordem";
 import {gerarOcorrencias, type PedidoRecorrencia} from "./recorrencia";
 import {MSG_REABRIR_CONCILIADO, statusNaCriacao, type StatusManual} from "./status-manual";
 import {hojeIsoLocal} from "../../../utils/date-civil";
@@ -124,7 +125,7 @@ async function buscarItens(where: SQL, limit: number, offset: number) {
         .leftJoin(departamentosTable, eq(lancamentosTable.departamento_id, departamentosTable.id))
         .leftJoin(centrosCustosTable, eq(lancamentosTable.centro_custo_id, centrosCustosTable.id))
         .where(where)
-        .orderBy(desc(lancamentosTable.vencimento), desc(lancamentosTable.id))
+        .orderBy(...ordemPadraoLancamentos())
         .limit(limit)
         .offset(offset);
 
