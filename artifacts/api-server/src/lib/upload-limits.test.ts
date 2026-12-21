@@ -7,7 +7,7 @@ import type http from "node:http";
 import type {AddressInfo} from "node:net";
 import {after, before, describe, it} from "node:test";
 import express from "express";
-import {OFX_MAX_BYTES, pareceOfx, uploadExtratoOfx} from "./upload-limits.js";
+import {OFX_MAX_BYTES, pareceOfx, semNulosNoFim, uploadExtratoOfx} from "./upload-limits.js";
 import {errorHandler} from "../middlewares/error-handler.js";
 
 const OFX_SGML = "OFXHEADER:100\r\nDATA:OFXSGML\r\nVERSION:102\r\n\r\n<OFX>\r\n<SIGNONMSGSRSV1>";
@@ -43,6 +43,18 @@ describe("pareceOfx", () => {
         const exe = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
         assert.equal(pareceOfx(exe), false);
         assert.equal(pareceOfx(Buffer.from("data;valor\n01/01;10")), false);
+    });
+    it("aceita OFX sem cabeçalho completado com nulos no fim (Banpará)", () => {
+        const ofx = Buffer.from("<OFX><BANKMSGSRSV1></BANKMSGSRSV1></OFX>", "latin1");
+        const comNulos = Buffer.concat([ofx, Buffer.alloc(1700, 0)]);
+        assert.equal(pareceOfx(comNulos), true);
+        assert.equal(semNulosNoFim(comNulos).length, ofx.length);
+        assert.equal(semNulosNoFim(ofx), ofx);
+    });
+    it("continua recusando nulo no meio e arquivo só de nulos", () => {
+        const meio = Buffer.concat([Buffer.from("<OFX>"), Buffer.alloc(4, 0), Buffer.from("</OFX>")]);
+        assert.equal(pareceOfx(meio), false);
+        assert.equal(pareceOfx(Buffer.alloc(64, 0)), false);
     });
 });
 

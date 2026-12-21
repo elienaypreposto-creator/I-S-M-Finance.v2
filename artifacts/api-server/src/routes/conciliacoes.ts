@@ -1,7 +1,7 @@
 import {createHash} from "crypto";
 import {Router} from "express";
 import {z} from "zod";
-import {pareceOfx, uploadExtratoOfx} from "../lib/upload-limits";
+import {pareceOfx, semNulosNoFim, uploadExtratoOfx} from "../lib/upload-limits";
 import {and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, ne, notInArray, or, sql, type SQL} from "drizzle-orm";
 import {db} from "@workspace/db";
 import {
@@ -1022,7 +1022,8 @@ async function parseExtratoUpload(req: {
         return {error: {status: 400, code: "VALIDATION_ERROR", message: "Campo obrigatório: arquivo OFX."}};
     }
     const ext = req.file.originalname.split(".").pop()?.toLowerCase() ?? "";
-    if (ext !== "ofx" || !pareceOfx(req.file.buffer)) {
+    const conteudo = semNulosNoFim(req.file.buffer);
+    if (ext !== "ofx" || !pareceOfx(conteudo)) {
         return {
             error: {
                 status: 400,
@@ -1032,7 +1033,7 @@ async function parseExtratoUpload(req: {
         };
     }
     try {
-        const parsed = parseOFX(req.file.buffer);
+        const parsed = parseOFX(conteudo);
         return {parsed};
     } catch (parseErr) {
         return {

@@ -250,13 +250,19 @@ export function ImportExtratoModal({open, onClose, onImported}: ImportExtratoMod
                 <>
                     <ModalBody className="space-y-4">
                         <p className="text-sm text-white/90 leading-relaxed">
-                            Este arquivo tem <strong>{preAnalise.total_linhas}</strong> linhas;{" "}
-                            <strong>{preAnalise.ja_existentes}</strong> já existem nesta conta
+                            Este arquivo tem <strong>{preAnalise.total_linhas}</strong>{" "}
+                            {preAnalise.total_linhas === 1 ? "linha" : "linhas"};{" "}
+                            <strong>{preAnalise.ja_existentes}</strong>{" "}
+                            {preAnalise.ja_existentes === 1 ? "já existe" : "já existem"} nesta conta
                             {preAnalise.ja_conciliadas > 0 ? ` (${preAnalise.ja_conciliadas} já tratadas)` : ""}.
                             {preAnalise.novas > 0 ? (
                                 <>
                                     {" "}
-                                    Importar apenas as <strong>{preAnalise.novas}</strong> novas?
+                                    {preAnalise.novas === 1 ? (
+                                        <>Importar apenas a <strong>1</strong> nova?</>
+                                    ) : (
+                                        <>Importar apenas as <strong>{preAnalise.novas}</strong> novas?</>
+                                    )}
                                 </>
                             ) : (
                                 <> Não há linhas novas para importar.</>
