@@ -1,5 +1,5 @@
 import {MutationCache, QueryCache, QueryClient} from "@tanstack/react-query";
-import {toast} from "sonner";
+import {toast} from "@/hooks/use-toast";
 import {queryFamily, tenantQueryKey} from "@/lib/tenant-query";
 
 export const queryClient = new QueryClient({
@@ -13,14 +13,16 @@ export const queryClient = new QueryClient({
         onError: (error: unknown) => {
             const message = error instanceof Error ? error.message : "Erro na requisição.";
             if (message.toLowerCase().includes("sessão expirada")) return;
-            toast.error(message);
+            toast({variant: "destructive", title: "Erro", description: message});
         },
     }),
     mutationCache: new MutationCache({
-        onError: (error: unknown) => {
+        onError: (error: unknown, _variables, _context, mutation) => {
+            // A mutação que trata o próprio erro já mostra o aviso dela: não duplica.
+            if (mutation.options.onError) return;
             const message = error instanceof Error ? error.message : "Erro ao salvar.";
             if (message.toLowerCase().includes("sessão expirada")) return;
-            toast.error(message);
+            toast({variant: "destructive", title: "Erro ao salvar", description: message});
         },
     }),
 });
