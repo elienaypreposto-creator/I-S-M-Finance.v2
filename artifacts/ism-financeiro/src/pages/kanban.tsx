@@ -32,7 +32,7 @@ import {TaskCard} from "@/components/tasks/task-card";
 import {TaskModal} from "@/components/tasks/task-modal";
 import {SectionErrorFallback} from "@/components/error-boundary";
 import {fetchApiData} from "@/lib/api-config";
-import {toast} from "sonner";
+import {toast} from "@/hooks/use-toast";
 import {invalidateRelated} from "@/App";
 import {useConfirm} from "@/hooks/use-confirm";
 import {ConfirmDialog} from "@/components/shared/confirm-dialog";
@@ -382,9 +382,9 @@ export default function Kanban() {
         },
         onError: (_err, _data, ctx) => {
             restaurarCardsNoCache(queryClient, ctx?.snapshot);
-            toast.error("Erro ao criar tarefa.");
+            toast({variant: "destructive", title: "Erro ao criar tarefa."});
         },
-        onSuccess: () => toast.success("Tarefa criada!"),
+        onSuccess: () => toast({title: "Tarefa criada!"}),
         onSettled: () => invalidateRelated(queryClient, "kanban-cards"),
     });
 
@@ -403,9 +403,9 @@ export default function Kanban() {
         },
         onError: (_err, _vars, ctx) => {
             restaurarCardsNoCache(queryClient, ctx?.snapshot);
-            toast.error("Erro ao atualizar tarefa. Alteração desfeita.");
+            toast({variant: "destructive", title: "Erro ao atualizar tarefa. Alteração desfeita."});
         },
-        onSuccess: () => toast.success("Tarefa atualizada!"),
+        onSuccess: () => toast({title: "Tarefa atualizada!"}),
         onSettled: () => invalidateRelated(queryClient, "kanban-cards"),
     });
 
@@ -419,9 +419,9 @@ export default function Kanban() {
         },
         onError: (_err, _id, ctx) => {
             restaurarCardsNoCache(queryClient, ctx?.snapshot);
-            toast.error("Erro ao excluir. Operação desfeita.");
+            toast({variant: "destructive", title: "Erro ao excluir. Operação desfeita."});
         },
-        onSuccess: () => toast.success("Tarefa excluída."),
+        onSuccess: () => toast({title: "Tarefa excluída."}),
         onSettled: () => invalidateRelated(queryClient, "kanban-cards"),
     });
 
@@ -437,7 +437,7 @@ export default function Kanban() {
         },
         onError: (_err, _vars, ctx) => {
             restaurarCardsNoCache(queryClient, ctx?.snapshot);
-            toast.error("Erro ao mover tarefa. Alteração desfeita.");
+            toast({variant: "destructive", title: "Erro ao mover tarefa. Alteração desfeita."});
         },
         onSettled: () => invalidateRelated(queryClient, "kanban-cards"),
     });
@@ -468,7 +468,7 @@ export default function Kanban() {
         if (!draggedCard) return;
 
         if (draggedCard.id < 0) {
-            toast.info("Aguarde a tarefa ser salva antes de movê-la.");
+            toast({description: "Aguarde a tarefa ser salva antes de movê-la."});
             return;
         }
 

@@ -124,23 +124,27 @@ export const contasBancariasService = {
     },
 
     async update(empresaId: number, id: number, payload: UpdateContaBancariaBody) {
-        const [[{lancamentos}], [{extratos}]] = await Promise.all([
-            db
-                .select({lancamentos: count()})
-                .from(lancamentosTable)
-                .where(tenantWhere(lancamentosTable, empresaId, eq(lancamentosTable.conta_id, id))),
-            db
-                .select({extratos: count()})
-                .from(extratosTable)
-                .where(tenantWhere(extratosTable, empresaId, eq(extratosTable.conta_id, id))),
-        ]);
+        // Bloquear/Desbloquear (PUT só com o status) vale mesmo com movimento, como em Parceiros.
+        const soStatus = payload.status !== undefined && Object.keys(payload).every((k) => k === "status");
+        if (!soStatus) {
+            const [[{lancamentos}], [{extratos}]] = await Promise.all([
+                db
+                    .select({lancamentos: count()})
+                    .from(lancamentosTable)
+                    .where(tenantWhere(lancamentosTable, empresaId, eq(lancamentosTable.conta_id, id))),
+                db
+                    .select({extratos: count()})
+                    .from(extratosTable)
+                    .where(tenantWhere(extratosTable, empresaId, eq(extratosTable.conta_id, id))),
+            ]);
 
-        if (Number(lancamentos) > 0 || Number(extratos) > 0) {
-            throw new AppError(
-                409,
-                "CONFLICT",
-                "Não é possível editar este cadastro, pois já existem lançamentos ou conciliações registrados utilizando-o.",
-            );
+            if (Number(lancamentos) > 0 || Number(extratos) > 0) {
+                throw new AppError(
+                    409,
+                    "CONFLICT",
+                    "Não é possível editar este cadastro, pois já existem lançamentos ou conciliações registrados utilizando-o.",
+                );
+            }
         }
 
         if (payload.tipo !== undefined && !(TIPOS_CONTA_BANCARIA as readonly string[]).includes(payload.tipo)) {

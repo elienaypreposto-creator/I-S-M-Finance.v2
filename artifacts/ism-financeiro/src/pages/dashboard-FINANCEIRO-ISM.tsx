@@ -3,7 +3,8 @@ import {useMemo, useState, useRef, useEffect, type ReactNode} from "react";
 import {PageHeader} from "@/components/shared/page-header";
 import {SelectCampo} from "@/components/ui/select-campo";
 import {useQuery} from "@tanstack/react-query";
-import {toast} from "sonner";
+import {toast} from "@/hooks/use-toast";
+import {useAuth} from "@/hooks/use-auth";
 import type {WorkSheet} from "xlsx";
 import {
     ArrowDownRight,
@@ -554,7 +555,7 @@ function ExportDropdown({
         setOpen(false);
 
         if (isLoading) {
-            toast.error("Aguarde o carregamento completo do dashboard antes de exportar.");
+            toast({title: "Aguarde", description: "Aguarde o carregamento completo do dashboard antes de exportar."});
             return;
         }
 
@@ -563,10 +564,10 @@ function ExportDropdown({
             const data = getData();
             if (type === "xlsx") await exportarXLSX(data);
             else await exportarPDF(data);
-            toast.success(type === "xlsx" ? "Planilha XLSX gerada com sucesso." : "Relatório PDF gerado com sucesso.");
+            toast({title: type === "xlsx" ? "Planilha XLSX gerada com sucesso." : "Relatório PDF gerado com sucesso."});
         } catch (err) {
             console.error("Erro ao exportar dashboard:", err);
-            toast.error(err instanceof Error ? err.message : "Não foi possível gerar o relatório. Tente novamente.");
+            toast({variant: "destructive", title: "Erro ao exportar", description: err instanceof Error ? err.message : "Não foi possível gerar o relatório. Tente novamente."});
         } finally {
             setExporting(null);
         }
@@ -714,6 +715,7 @@ function ContasPanel({
 }
 
 export default function Dashboard() {
+    const {empresaAtiva} = useAuth();
     const saldos = useSaldosVisiveis();
     const dinheiro = (valor: number) => saldos.texto(formatCurrency(valor));
     // Com saldos ocultos os gráficos saem da tela (GraficoOculto): mesmo com o eixo
@@ -788,7 +790,9 @@ export default function Dashboard() {
         <div className="space-y-5 pb-12">
             <PageHeader
                 title="Painel de Controle"
-                description="Visão geral financeira e indicadores da ISM Tecnologia"
+                description={empresaAtiva?.nome
+                    ? `Visão geral financeira e indicadores da ${empresaAtiva.nome}`
+                    : "Visão geral financeira e indicadores"}
                 actions={
                     <div className="flex items-center gap-3">
                         <BotaoSaldos/>
